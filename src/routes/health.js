@@ -78,6 +78,8 @@ export function healthRouter() {
       config: {
         maxLevel: config.MAX_LEVEL,
         allowClientOverride: config.ALLOW_CLIENT_CONFIG_OVERRIDE,
+        ghostsReleaseAll: config.GHOSTS_RELEASE_ALL,
+        ghostDifficulty: config.GHOST_DIFFICULTY,
         ebeeMode: config.EBEE_MODE,
         allowEbeeModeOverride: config.ALLOW_CLIENT_EBEE_MODE_OVERRIDE,
       },

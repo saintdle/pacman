@@ -79,6 +79,22 @@ input[type="text"]:hover, input[type="text"]:focus, input[type="password"]:hover
 #settings-content label {
     line-height: 2;
 }
+#settings-content .settings-divider {
+    border: 0;
+    border-top: 1px solid rgba(255,255,255,0.25);
+    margin: 10px 0;
+}
+#settings-content select {
+    background: #111;
+    border: 1px solid rgba(255,255,255,0.5);
+    color: #fff;
+    font-family: 'Press Start 2P', cursive;
+    font-size: 10px;
+    padding: 4px 6px;
+}
+#settings-content select:disabled {
+    opacity: 0.5;
+}
 .settings-badge {
     display: none;
     color: #000;

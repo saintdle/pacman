@@ -621,6 +621,8 @@ test('GET /config exposes maxLevel and liveStatsMaxAgeSeconds from server config
     'maxLevel must be a positive integer or "unlimited"',
   );
   assert.equal(typeof res.body.allowClientOverride, 'boolean');
+  assert.equal(res.body.ghostsReleaseAll, false);
+  assert.equal(res.body.ghostDifficulty, 'classic');
   assert.equal(typeof res.body.ebeeMode, 'boolean');
   assert.equal(typeof res.body.allowEbeeModeOverride, 'boolean');
   assert.equal(typeof res.body.liveStatsMaxAgeSeconds, 'number');
@@ -630,8 +632,12 @@ test('GET /config/schema describes client-visible config fields', async () => {
   const res = await request(app).get('/config/schema');
   assert.equal(res.status, 200);
   assert.equal(res.body.fields.maxLevel.env, 'MAX_LEVEL');
+  assert.equal(res.body.fields.ghostsReleaseAll.env, 'GHOSTS_RELEASE_ALL');
+  assert.equal(res.body.fields.ghostDifficulty.env, 'GHOST_DIFFICULTY');
   assert.equal(res.body.fields.ebeeMode.env, 'EBEE_MODE');
   assert.equal(res.body.config.maxLevel, 10);
+  assert.equal(res.body.config.ghostsReleaseAll, false);
+  assert.equal(res.body.config.ghostDifficulty, 'classic');
 });
 
 test('POST /config accepts a valid maxLevel when overrides are allowed', async () => {
@@ -669,4 +675,29 @@ test('POST /config rejects an invalid eBee mode override', async () => {
     .type('form')
     .send({ ebeeMode: 'banana' });
   assert.equal(res.status, 400);
+});
+
+test('POST /config accepts valid ghost release and difficulty overrides when allowed', async () => {
+  const res = await request(app)
+    .post('/config')
+    .type('form')
+    .send({ ghostsReleaseAll: 'true', ghostDifficulty: 'INSANE' });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.rs, 'success');
+  assert.equal(res.body.ghostsReleaseAll, true);
+  assert.equal(res.body.ghostDifficulty, 'insane');
+});
+
+test('POST /config rejects invalid ghost release or difficulty values', async () => {
+  const badRelease = await request(app)
+    .post('/config')
+    .type('form')
+    .send({ ghostsReleaseAll: 'maybe' });
+  assert.equal(badRelease.status, 400);
+
+  const badDifficulty = await request(app)
+    .post('/config')
+    .type('form')
+    .send({ ghostDifficulty: 'nightmare' });
+  assert.equal(badDifficulty.status, 400);
 });

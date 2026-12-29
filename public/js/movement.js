@@ -209,14 +209,66 @@
     return best || currentDirection || directions[0];
   }
 
+  // Ghost difficulty presets. Speeds must evenly divide the 30px tile size
+  // (1, 2, 3, 5, 6, 10) so ghosts hit grid intersections cleanly. Pac-Man
+  // moves at speed 5.
+  var GHOST_DIFFICULTIES = {
+    classic: {
+      speed: function () { return 2; },
+      scatterFrames: 200,
+      chaseFrames: 650,
+      frightenedFrames: 240,
+      modeSwitchMinLevel: 2,
+    },
+    hard: {
+      speed: function (level) { return level >= 5 ? 3 : 2; },
+      scatterFrames: 120,
+      chaseFrames: 900,
+      frightenedFrames: 180,
+      modeSwitchMinLevel: 1,
+    },
+    insane: {
+      speed: function (level) { return level >= 3 ? 5 : 3; },
+      scatterFrames: 60,
+      chaseFrames: 1500,
+      frightenedFrames: 120,
+      modeSwitchMinLevel: 1,
+    },
+  };
+
+  function getGhostSettings(difficulty, level) {
+    var key = typeof difficulty === 'string' ? difficulty.trim().toLowerCase() : '';
+    var name = Object.prototype.hasOwnProperty.call(GHOST_DIFFICULTIES, key) ? key : 'classic';
+    var preset = GHOST_DIFFICULTIES[name];
+    var lvl = Math.max(1, Number(level) || 1);
+    return {
+      difficulty: name,
+      speed: preset.speed(lvl),
+      scatterFrames: preset.scatterFrames,
+      chaseFrames: preset.chaseFrames,
+      frightenedFrames: preset.frightenedFrames,
+      modeSwitchMinLevel: preset.modeSwitchMinLevel,
+    };
+  }
+
+  function ghostMayLeaveHouse(ghostName, level, pillCount, releaseAll) {
+    if (releaseAll === true) return true;
+    if (ghostName === 'inky') return level >= 3 && pillCount <= 104 - 30;
+    if (ghostName === 'clyde') return level >= 4 && pillCount <= 104 / 3;
+    return true;
+  }
+
   root.PacmanMovement = {
     GRID_WIDTH: GRID_WIDTH,
     GRID_HEIGHT: GRID_HEIGHT,
+    GHOST_DIFFICULTIES: GHOST_DIFFICULTIES,
     wrapCoord: wrapCoord,
     getMapContent: getMapContent,
     canMoveTo: canMoveTo,
     wrapPosition: wrapPosition,
     getGhostTarget: getGhostTarget,
     chooseGhostDirection: chooseGhostDirection,
+    getGhostSettings: getGhostSettings,
+    ghostMayLeaveHouse: ghostMayLeaveHouse,
   };
 })(globalThis);

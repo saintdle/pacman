@@ -28,13 +28,19 @@ await db.connect();
 const app = createApp({ db });
 
 const getRes = await request(app).get('/config');
-const postPayload = process.env.POST_MODE === 'ebee' ? { ebeeMode: 'false' } : { maxLevel: '7' };
+const readyRes = await request(app).get('/readyz/details');
+const postPayload = process.env.POST_MODE === 'ebee'
+  ? { ebeeMode: 'false' }
+  : process.env.POST_MODE === 'ghosts'
+    ? { ghostsReleaseAll: 'true', ghostDifficulty: 'insane' }
+    : { maxLevel: '7' };
 const postRes = await request(app).post('/config').type('form').send(postPayload);
 
 await db.disconnect();
 process.stdout.write(JSON.stringify({
   getStatus: getRes.status,
   getBody: getRes.body,
+  readyBody: readyRes.body,
   postStatus: postRes.status,
   postBody: postRes.body,
 }));
@@ -75,6 +81,34 @@ test('POST /config returns 403 when eBee mode overrides are disabled', () => {
   const out = runWithEnv({ EBEE_MODE: 'true', ALLOW_CLIENT_EBEE_MODE_OVERRIDE: 'false', POST_MODE: 'ebee' }, childScript);
   assert.equal(out.postStatus, 403);
   assert.match(out.postBody.error, /disabled/);
+});
+
+test('GHOSTS_RELEASE_ALL and GHOST_DIFFICULTY flow to /config and /readyz/details and lock with ALLOW_CLIENT_CONFIG_OVERRIDE=false', () => {
+  const out = runWithEnv(
+    {
+      GHOSTS_RELEASE_ALL: 'true',
+      GHOST_DIFFICULTY: 'HARD',
+      ALLOW_CLIENT_CONFIG_OVERRIDE: 'false',
+      POST_MODE: 'ghosts',
+    },
+    childScript,
+  );
+  assert.equal(out.getStatus, 200);
+  assert.equal(out.getBody.ghostsReleaseAll, true);
+  assert.equal(out.getBody.ghostDifficulty, 'hard');
+  assert.equal(out.readyBody.config.ghostsReleaseAll, true);
+  assert.equal(out.readyBody.config.ghostDifficulty, 'hard');
+  assert.equal(out.postStatus, 403);
+  assert.match(out.postBody.error, /disabled/);
+});
+
+test('GHOST_DIFFICULTY rejects unknown preset names at startup', () => {
+  const res = spawnSync(process.execPath, ['--input-type=module', '-e', runtimeConfigScript], {
+    env: { ...process.env, GHOST_DIFFICULTY: 'nightmare' },
+    encoding: 'utf8',
+  });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /Invalid environment configuration/);
 });
 
 test('proxy trust and upstream readiness have safe false defaults', () => {

@@ -135,12 +135,25 @@ const schema = z.object({
       return n;
     }),
 
-  // When true (default) the in-game Settings page can override MAX_LEVEL
-  // locally via localStorage and POST /config returns 200. When false the
-  // server advertises a locked config: the client UI disables the form and
-  // POST /config returns 403. The server's MAX_LEVEL is still authoritative
-  // for highscore validation either way.
+  // When true (default) the in-game Settings page can override gameplay config
+  // (MAX_LEVEL, GHOSTS_RELEASE_ALL, GHOST_DIFFICULTY) locally via localStorage
+  // and POST /config returns 200. When false the server advertises a locked
+  // config: the client UI disables gameplay controls and POST /config returns
+  // 403. The server's MAX_LEVEL is still authoritative for highscore validation
+  // either way.
   ALLOW_CLIENT_CONFIG_OVERRIDE: boolish.default(true),
+
+  // Ghost house release and difficulty presets.
+  // GHOSTS_RELEASE_ALL=true lets all four ghosts leave the ghost house
+  // immediately instead of holding Inky until level 3 and Clyde until level 4.
+  // GHOST_DIFFICULTY selects ghost speed and scatter/chase/frightened timings
+  // ('classic', 'hard', or 'insane').
+  GHOSTS_RELEASE_ALL: boolish.default(false),
+  GHOST_DIFFICULTY: z
+    .string()
+    .default('classic')
+    .transform((v) => v.trim().toLowerCase())
+    .pipe(z.enum(['classic', 'hard', 'insane'])),
 
   // eBee mode is a visual theme: Pac-Man becomes eBee, ghosts become
   // flowers, pills become Cilium logos, and lives become Kubernetes icons.

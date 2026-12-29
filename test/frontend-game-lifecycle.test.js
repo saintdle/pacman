@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import PacmanMovement from '../src/client/movement.js';
 
 const browserSource = readFileSync(new URL('../public/pacman-canvas.js', import.meta.url), 'utf8');
 const mapFixture = JSON.parse(
@@ -114,9 +115,21 @@ function makeBrowserGame({ confirmations = [], prompts = [], deferUserIds = fals
     throw new Error(`unexpected browser AJAX request: ${options.type} ${options.url}`);
   };
 
-  const ghost = { reset() {}, start() {} };
+  const ghostSpeedChanges = [];
+  const ghost = {
+    dazzled: false,
+    reset() {},
+    start() {},
+    dazzle() {},
+    undazzle() {},
+    reverseDirection() {},
+    changeSpeed(speed) {
+      ghostSpeedChanges.push(speed);
+    },
+  };
   const context = vm.createContext({
     $,
+    PacmanMovement,
     console: { log() {} },
     Date,
     Image: function Image() {},
@@ -165,6 +178,7 @@ function makeBrowserGame({ confirmations = [], prompts = [], deferUserIds = fals
     game: vm.runInContext('game', context),
     statsPosts,
     scorePosts,
+    ghostSpeedChanges,
     get animationLoopStarts() {
       return animationLoopStarts;
     },
@@ -422,4 +436,39 @@ test('collecting pills on a nonfinal level still advances to the next level', ()
   assert.equal(game.gameOver, false);
   assert.ok(game.pillCount > 0, 'the next level should load its pill count');
   assert.equal(browser.overlayTitle, 'Level 2');
+});
+
+test('ghost difficulty presets update speeds across levels and drive mode/frightened timers', () => {
+  const browser = makeBrowserGame();
+  const { game } = browser;
+  game.buildWalls = () => {};
+
+  game.ghostDifficulty = 'insane';
+  game.init(0);
+  assert.equal(game.ghostSpeedNormal, 3);
+  assert.equal(game.ghostScatterFrames, 60);
+  assert.equal(game.ghostChaseFrames, 1500);
+  assert.equal(game.ghostFrightenedFrames, 120);
+  assert.equal(game.ghostModeSwitchMinLevel, 1);
+
+  // Level 1 switches from scatter -> chase under insane difficulty.
+  game.ghostModeTimer = 1;
+  game.checkGhostMode();
+  assert.equal(game.ghostMode, 1);
+  assert.equal(game.ghostModeTimer, 1500);
+
+  // Regression for ghostFrigthenedTimer typo: timer resets cleanly after ending.
+  game.startGhostFrightened();
+  assert.equal(game.ghostFrightenedTimer, 120);
+  game.ghostFrightenedTimer = 1;
+  game.checkGhostMode();
+  assert.equal(game.ghostFrightened, false);
+  assert.equal(game.ghostFrightenedTimer, 120);
+
+  // Level 3 under insane increases ghost speed from 3 to 5.
+  game.level = 2;
+  game.nextLevel();
+  assert.equal(game.level, 3);
+  assert.equal(game.ghostSpeedNormal, 5);
+  assert.ok(browser.ghostSpeedChanges.includes(5));
 });

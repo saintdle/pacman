@@ -22,6 +22,8 @@ const POWERPILL_POINTS = 50;
 const GHOST_POINTS = 100;
 const HIGHSCORE_ENABLED = true;
 const MAX_LEVEL_STORAGE_KEY = 'pacman.maxLevel';
+const GHOSTS_RELEASE_ALL_STORAGE_KEY = 'pacman.ghostsReleaseAll';
+const GHOST_DIFFICULTY_STORAGE_KEY = 'pacman.ghostDifficulty';
 const EBEE_MODE_STORAGE_KEY = 'pacman.ebeeMode';
 const CILIUM_LOGO_SRC = 'img/cilium-light.svg';
 const KUBERNETES_LOGO_SRC = 'img/kubernetes.svg';
@@ -273,10 +275,67 @@ function geronimo() {
 
     function writeEbeeMode(enabled) {
         try {
-            window.localStorage.setItem(EBEE_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+            if (enabled === null || enabled === undefined) {
+                window.localStorage.removeItem(EBEE_MODE_STORAGE_KEY);
+            } else {
+                window.localStorage.setItem(EBEE_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+            }
         } catch (e) {
             console.warn('localStorage unavailable, eBee mode will not persist', e);
         }
+    }
+
+    function readGhostsReleaseAllOverride() {
+        try {
+            var raw = window.localStorage && window.localStorage.getItem(GHOSTS_RELEASE_ALL_STORAGE_KEY);
+            if (raw === 'true') return true;
+            if (raw === 'false') return false;
+            return null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeGhostsReleaseAllOverride(value) {
+        try {
+            if (value === null || value === undefined) {
+                window.localStorage.removeItem(GHOSTS_RELEASE_ALL_STORAGE_KEY);
+            } else {
+                window.localStorage.setItem(GHOSTS_RELEASE_ALL_STORAGE_KEY, value ? 'true' : 'false');
+            }
+        } catch (e) {
+            console.warn('localStorage unavailable, ghost release setting will not persist', e);
+        }
+    }
+
+    function readGhostDifficultyOverride() {
+        try {
+            var raw = window.localStorage && window.localStorage.getItem(GHOST_DIFFICULTY_STORAGE_KEY);
+            if (raw === 'classic' || raw === 'hard' || raw === 'insane') return raw;
+            return null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeGhostDifficultyOverride(value) {
+        try {
+            if (value === null || value === undefined) {
+                window.localStorage.removeItem(GHOST_DIFFICULTY_STORAGE_KEY);
+            } else {
+                window.localStorage.setItem(GHOST_DIFFICULTY_STORAGE_KEY, String(value));
+            }
+        } catch (e) {
+            console.warn('localStorage unavailable, ghost difficulty will not persist', e);
+        }
+    }
+
+    function applyGhostConfig() {
+        var releaseOverride = game.allowClientOverride ? readGhostsReleaseAllOverride() : null;
+        var difficultyOverride = game.allowClientOverride ? readGhostDifficultyOverride() : null;
+        game.ghostsReleaseAll = (releaseOverride !== null) ? releaseOverride : game.serverGhostsReleaseAll;
+        game.ghostDifficulty = (difficultyOverride !== null) ? difficultyOverride : game.serverGhostDifficulty;
+        game.applyGhostSettings();
     }
 
     function applyEbeeMode() {
@@ -331,6 +390,12 @@ function geronimo() {
                 if (msg && typeof msg.allowClientOverride === 'boolean') {
                     game.allowClientOverride = msg.allowClientOverride;
                 }
+                if (msg && typeof msg.ghostsReleaseAll === 'boolean') {
+                    game.serverGhostsReleaseAll = msg.ghostsReleaseAll;
+                }
+                if (msg && typeof msg.ghostDifficulty === 'string') {
+                    game.serverGhostDifficulty = msg.ghostDifficulty;
+                }
                 if (msg && typeof msg.ebeeMode === 'boolean') {
                     game.serverEbeeMode = msg.ebeeMode;
                 }
@@ -350,6 +415,7 @@ function geronimo() {
                 }
                 applyEbeeMode();
                 applyMaxLevel();
+                applyGhostConfig();
                 if ($('#settings-content').is(':visible')) {
                     renderSettingsForm();
                 }
@@ -390,13 +456,19 @@ function geronimo() {
         }
         $('input[name="maxLevelMode"][value="' + mode + '"]').prop('checked', true);
         $('#maxLevelCustom').val(custom);
+        $('#ghostDifficulty').val(game.ghostDifficulty);
+        $('#ghostsReleaseAll').prop('checked', game.ghostsReleaseAll);
         $('#ebeeMode').prop('checked', game.ebeeMode);
         $('#server-config-json').text(JSON.stringify({
             maxLevel: game.serverMaxLevel,
             allowClientOverride: game.allowClientOverride,
+            ghostsReleaseAll: game.serverGhostsReleaseAll,
+            ghostDifficulty: game.serverGhostDifficulty,
             ebeeMode: game.serverEbeeMode,
             allowEbeeModeOverride: game.allowEbeeModeOverride,
             effectiveMaxLevel: game.maxLevel,
+            effectiveGhostsReleaseAll: game.ghostsReleaseAll,
+            effectiveGhostDifficulty: game.ghostDifficulty,
             effectiveEbeeMode: game.ebeeMode,
             appRole: game.appRole,
             appVersion: game.appVersion,
@@ -624,6 +696,10 @@ function geronimo() {
         this.maxLevel = FINAL_LEVEL;
         this.serverMaxLevel = FINAL_LEVEL;
         this.allowClientOverride = true;
+        this.serverGhostsReleaseAll = false;
+        this.ghostsReleaseAll = false;
+        this.serverGhostDifficulty = 'classic';
+        this.ghostDifficulty = 'classic';
         this.serverEbeeMode = false;
         this.allowEbeeModeOverride = true;
         this.ebeeMode = false;
@@ -663,17 +739,46 @@ function geronimo() {
         };
 
         this.ghostFrightened = false;
+        this.ghostFrightenedFrames = 240;
         this.ghostFrightenedTimer = 240;
         this.ghostMode = 0;            // 0 = Scatter, 1 = Chase
+        this.ghostScatterFrames = 200;
+        this.ghostChaseFrames = 650;
+        this.ghostModeSwitchMinLevel = 2;
         this.ghostModeTimer = 200;    // decrements each animationLoop execution
-        this.ghostSpeedNormal = (this.level > 4 ? 3 : 2);    // global default for ghost speed
-        this.ghostSpeedDazzled = 2; // global default for ghost speed when dazzled
+        this.ghostSpeedNormal = 2;    // global default for ghost speed
+        this.ghostSpeedDazzled = 2;   // global default for ghost speed when dazzled
+
+        this.applyGhostSettings = function() {
+            var settings = PacmanMovement.getGhostSettings(this.ghostDifficulty, this.level);
+            this.ghostDifficulty = settings.difficulty;
+            this.ghostSpeedNormal = settings.speed;
+            this.ghostScatterFrames = settings.scatterFrames;
+            this.ghostChaseFrames = settings.chaseFrames;
+            this.ghostFrightenedFrames = settings.frightenedFrames;
+            this.ghostModeSwitchMinLevel = settings.modeSwitchMinLevel;
+
+            if (!this.ghostFrightened) {
+                this.ghostFrightenedTimer = this.ghostFrightenedFrames;
+            }
+            var modeFrames = this.ghostMode === 0 ? this.ghostScatterFrames : this.ghostChaseFrames;
+            if (!this.running || this.ghostModeTimer > modeFrames) {
+                this.ghostModeTimer = modeFrames;
+            }
+
+            var ghosts = [blinky, pinky, inky, clyde];
+            for (var i = 0; i < ghosts.length; i++) {
+                if (ghosts[i] && !ghosts[i].dazzled && typeof ghosts[i].changeSpeed === 'function') {
+                    ghosts[i].changeSpeed(this.ghostSpeedNormal);
+                }
+            }
+        };
 
         /* Game Functions */
         this.startGhostFrightened = function() {
             console.log("ghost frigthened");
             this.ghostFrightened = true;
-            this.ghostFrightenedTimer = 240;
+            this.ghostFrightenedTimer = this.ghostFrightenedFrames;
             inky.dazzle();
             pinky.dazzle();
             blinky.dazzle();
@@ -696,7 +801,7 @@ function geronimo() {
                 this.ghostFrightenedTimer--;
                 if (this.ghostFrightenedTimer === 0) {
                     this.endGhostFrightened();
-                    this.ghostFrigthenedTimer = 240;
+                    this.ghostFrightenedTimer = this.ghostFrightenedFrames;
                     /*inky.reverseDirection();
                     pinky.reverseDirection();
                     clyde.reverseDirection();
@@ -705,9 +810,9 @@ function geronimo() {
             }
             // always decrement ghostMode timer
             this.ghostModeTimer--;
-            if (this.ghostModeTimer === 0 && game.level > 1) {
+            if (this.ghostModeTimer <= 0 && game.level >= this.ghostModeSwitchMinLevel) {
                 this.ghostMode ^= 1;
-                this.ghostModeTimer = 200 + this.ghostMode * 450;
+                this.ghostModeTimer = this.ghostMode === 0 ? this.ghostScatterFrames : this.ghostChaseFrames;
                 console.log("ghostMode=" + this.ghostMode);
 
                 game.buildWalls();
@@ -980,10 +1085,12 @@ function geronimo() {
 
             game.drawHearts(pacman.lives);
 
+            this.applyGhostSettings();
+
             this.ghostFrightened = false;
-            this.ghostFrightenedTimer = 240;
+            this.ghostFrightenedTimer = this.ghostFrightenedFrames;
             this.ghostMode = 0;            // 0 = Scatter, 1 = Chase
-            this.ghostModeTimer = 200;    // decrements each animationLoop execution
+            this.ghostModeTimer = this.ghostScatterFrames;    // decrements each animationLoop execution
 
             // initalize Ghosts, avoid memory flooding
             if (pinky === null || pinky === undefined) {
@@ -1277,17 +1384,9 @@ function geronimo() {
 
             // leave Ghost House
             if (this.ghostHouse == true) {
-
-                // Clyde does not start chasing before 2/3 of all pills are eaten and if level is < 4
-                if (this.name == "clyde") {
-                    if ((game.level < 4) || ((game.pillCount > 104/3))) this.stop = true;
-                    else this.stop = false;
-                }
-                // Inky starts after 30 pills and only from the third level on
-                if (this.name == "inky") {
-                    if ((game.level < 3) || ((game.pillCount > 104-30))) this.stop = true;
-                    else this.stop = false;
-                }
+                this.stop = !PacmanMovement.ghostMayLeaveHouse(
+                    this.name, game.level, game.pillCount, game.ghostsReleaseAll
+                );
 
                 if ((this.getGridPosY() == 5) && this.inGrid()) {
                     if ((this.getGridPosX() == 7)) this.setDirection(right);
@@ -1603,7 +1702,7 @@ function geronimo() {
         }
         this.enableBeastMode = function() {
             this.beastMode = true;
-            this.beastModeTimer = 240;
+            this.beastModeTimer = game.ghostFrightenedFrames;
             //console.log("Beast Mode activated!");
             inky.dazzle();
             pinky.dazzle();
@@ -1773,6 +1872,7 @@ function checkAppCache() {
         // Apply any saved user override immediately, then refresh from server.
         applyEbeeMode();
         applyMaxLevel();
+        applyGhostConfig();
         fetchServerConfig();
 
         if (window.applicationCache != null) checkAppCache();
@@ -1910,6 +2010,8 @@ function checkAppCache() {
         });
         $(document).on('click','.button#settings-save',function(event) {
             var ebeeEnabled = $('#ebeeMode').is(':checked');
+            var ghostsReleaseAll = $('#ghostsReleaseAll').is(':checked');
+            var ghostDifficulty = $('#ghostDifficulty').val();
             var mode = $('input[name="maxLevelMode"]:checked').val();
             var value;
             if (mode === 'server') {
@@ -1931,6 +2033,8 @@ function checkAppCache() {
             var payload = {};
             if (game.allowClientOverride) {
                 payload.maxLevel = (value === null) ? game.serverMaxLevel : value;
+                payload.ghostsReleaseAll = ghostsReleaseAll;
+                payload.ghostDifficulty = ghostDifficulty;
             }
             if (game.allowEbeeModeOverride) {
                 payload.ebeeMode = ebeeEnabled;
@@ -1948,14 +2052,23 @@ function checkAppCache() {
                 success: function () {
                     if (game.allowClientOverride) {
                         writeUserMaxLevelOverride(value);
+                        writeGhostsReleaseAllOverride(ghostsReleaseAll);
+                        writeGhostDifficultyOverride(ghostDifficulty);
                         applyMaxLevel();
+                        applyGhostConfig();
                     }
                     if (game.allowEbeeModeOverride) {
                         writeEbeeMode(ebeeEnabled);
                         applyEbeeMode();
                     }
+                    renderSettingsForm();
                     var effective = (game.maxLevel === 'unlimited') ? 'unlimited' : game.maxLevel;
-                    $('#settings-status').text('Saved. Max level is now ' + effective + '. eBee mode is ' + (game.ebeeMode ? 'on' : 'off') + '.');
+                    $('#settings-status').text(
+                        'Saved. Max level: ' + effective
+                        + ', ghosts: ' + game.ghostDifficulty
+                        + ' (release all: ' + (game.ghostsReleaseAll ? 'on' : 'off') + ')'
+                        + ', eBee mode: ' + (game.ebeeMode ? 'on' : 'off') + '.'
+                    );
                 },
                 error: function (xhr) {
                     var msg = 'Server rejected the change.';
@@ -1973,9 +2086,12 @@ function checkAppCache() {
         });
         $(document).on('click','.button#settings-reset',function(event) {
             writeUserMaxLevelOverride(null);
-            writeEbeeMode(false);
+            writeGhostsReleaseAllOverride(null);
+            writeGhostDifficultyOverride(null);
+            writeEbeeMode(null);
             applyEbeeMode();
             applyMaxLevel();
+            applyGhostConfig();
             renderSettingsForm();
             $('#settings-status').text('Reset to server default.');
         });

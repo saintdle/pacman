@@ -27,7 +27,21 @@ export function configRouter() {
           env: 'ALLOW_CLIENT_CONFIG_OVERRIDE',
           type: 'boolean',
           default: true,
-          description: 'Allows browsers to store a local max-level gameplay override.',
+          description: 'Allows browsers to store local gameplay overrides (max level, ghost release, ghost difficulty).',
+        },
+        ghostsReleaseAll: {
+          env: 'GHOSTS_RELEASE_ALL',
+          type: 'boolean',
+          default: false,
+          clientOverride: 'ALLOW_CLIENT_CONFIG_OVERRIDE',
+          description: 'Releases all four ghosts from the ghost house immediately instead of holding Inky and Clyde.',
+        },
+        ghostDifficulty: {
+          env: 'GHOST_DIFFICULTY',
+          type: '"classic" | "hard" | "insane"',
+          default: 'classic',
+          clientOverride: 'ALLOW_CLIENT_CONFIG_OVERRIDE',
+          description: 'Controls ghost movement speed and scatter, chase, and frightened timings.',
         },
         ebeeMode: {
           env: 'EBEE_MODE',
@@ -88,6 +102,31 @@ export function configRouter() {
         }
         result.maxLevel = n;
       }
+    }
+
+    if (Object.hasOwn(body, 'ghostsReleaseAll')) {
+      if (!config.ALLOW_CLIENT_CONFIG_OVERRIDE) {
+        return res.status(403).json({ error: 'client gameplay config overrides are disabled on this server' });
+      }
+
+      if (!['true', 'false', true, false].includes(body.ghostsReleaseAll)) {
+        return res.status(400).json({ error: 'ghostsReleaseAll must be true or false' });
+      }
+      result.ghostsReleaseAll = body.ghostsReleaseAll === true || body.ghostsReleaseAll === 'true';
+    }
+
+    if (Object.hasOwn(body, 'ghostDifficulty')) {
+      if (!config.ALLOW_CLIENT_CONFIG_OVERRIDE) {
+        return res.status(403).json({ error: 'client gameplay config overrides are disabled on this server' });
+      }
+
+      const normalized = typeof body.ghostDifficulty === 'string'
+        ? body.ghostDifficulty.trim().toLowerCase()
+        : '';
+      if (!['classic', 'hard', 'insane'].includes(normalized)) {
+        return res.status(400).json({ error: 'ghostDifficulty must be one of: classic, hard, insane' });
+      }
+      result.ghostDifficulty = normalized;
     }
 
     if (Object.hasOwn(body, 'ebeeMode')) {

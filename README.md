@@ -128,9 +128,9 @@ See [`.env.example`](.env.example) for the full set of variables.
 | GET    | `/readyz/details`    | Readiness plus DB, upstream deps, and config details          |
 | GET    | `/version`           | Role, version, variant, commit, database, dependency map      |
 | GET    | `/metrics`           | Prometheus text metrics (requests, DB ops, upstream latency)  |
-| GET    | `/config`            | Client-visible config (`maxLevel`, eBee mode, override flags) |
+| GET    | `/config`            | Client-visible config (`maxLevel`, ghost settings, eBee mode, override flags) |
 | GET    | `/config/schema`     | Client-visible config fields and env mappings                 |
-| POST   | `/config`            | Validate/authorise a client config override                   |
+| POST   | `/config`            | Validate or authorize a client config override                |
 | GET    | `/highscores/list`   | High scores; accepts `page`, `pageSize`, and `includeSimulated` |
 | POST   | `/highscores`        | Submit a high score (validated, see below)                    |
 | GET    | `/user/id`           | Create ID (UUID on memory/Postgres; Mongo ObjectId); accepts `name` |
@@ -258,7 +258,8 @@ demo of trusting the server, not the client, for authoritative limits.
 ### Locking client-side overrides
 
 By default the Settings page is editable. Set
-`ALLOW_CLIENT_CONFIG_OVERRIDE=false` to lock it:
+`ALLOW_CLIENT_CONFIG_OVERRIDE=false` to lock all gameplay settings
+(`MAX_LEVEL`, `GHOSTS_RELEASE_ALL`, and `GHOST_DIFFICULTY`):
 
 ```bash
 ALLOW_CLIENT_CONFIG_OVERRIDE=false MAX_LEVEL=10 npm run dev
@@ -266,13 +267,44 @@ ALLOW_CLIENT_CONFIG_OVERRIDE=false MAX_LEVEL=10 npm run dev
 
 When locked:
 
-- `GET /config` includes `{"maxLevel":10,"allowClientOverride":false}`.
-- `POST /config` returns `403 {"error":"client gameplay config overrides are disabled on this server"}`.
-- The Settings page shows a notice (*"This server does not allow client config changes."*) and the maximum-level controls are disabled.
-- The Settings page ignores any saved local override while locked, so the client uses the server cap.
+- `GET /config` includes `"allowClientOverride":false` alongside the server values for `maxLevel`, `ghostsReleaseAll`, and `ghostDifficulty`.
+- `POST /config` returns `403 {"error":"client gameplay config overrides are disabled on this server"}` for any gameplay change.
+- The Settings page shows a notice (*"This server does not allow client config changes."*) and disables all gameplay controls.
+- The Settings page ignores saved local gameplay overrides while locked, so the client uses the server values.
 
-Use this setting in hosted demos or labs that require every player to share the
-server's level cap.
+When every player in a hosted demo or lab must share the same server gameplay
+rules, lock client overrides with this setting.
+
+### Ghost release and difficulty
+
+By default, Blinky and Pinky leave the ghost house immediately. Inky waits
+until level 3 after the player eats 30 pills. Clyde waits until level 4 after
+the player eats two-thirds of the pills. Two environment variables tune ghost
+behavior on the server:
+
+- `GHOSTS_RELEASE_ALL` (default `false`): set to `true` to release all four
+  ghosts from the ghost house immediately on every level.
+- `GHOST_DIFFICULTY` (default `classic`): select `classic`, `hard`, or
+  `insane` to set ghost speed, frightened duration, and scatter-chase timing.
+
+| Preset    | Ghost speed (px/frame) | Scatter frames | Chase frames | Frightened frames | Mode-switch min level |
+|-----------|------------------------|----------------|--------------|-------------------|-----------------------|
+| `classic` | 2                      | 200            | 650          | 240               | 2                     |
+| `hard`    | 2 (3 from level 5)     | 120            | 900          | 180               | 1                     |
+| `insane`  | 3 (5 from level 3)     | 60             | 1500         | 120               | 1                     |
+
+All preset speeds divide the 30-pixel tile size evenly so ghosts align cleanly
+at intersections. Pac-Man moves at 5 pixels per frame.
+
+```bash
+GHOSTS_RELEASE_ALL=true GHOST_DIFFICULTY=hard npm run dev
+```
+
+Players can override both settings locally in the **Settings** panel under
+**Gameplay**. Browsers store those overrides in `localStorage` under
+`pacman.ghostsReleaseAll` and `pacman.ghostDifficulty`, and validate changes
+through `POST /config`. Set `ALLOW_CLIENT_CONFIG_OVERRIDE=false` to make the
+server values read-only in the browser.
 
 ### eBee mode
 
@@ -317,11 +349,11 @@ maze and sprite rules.
 
 Example ConfigMap and patch files live under [`k8s/examples`](k8s/examples):
 
-- [`configmap.yaml`](k8s/examples/configmap.yaml) sets `MAX_LEVEL`,
-  `ALLOW_CLIENT_CONFIG_OVERRIDE`, `EBEE_MODE`,
-  `ALLOW_CLIENT_EBEE_MODE_OVERRIDE`, `APP_VARIANT`, `APP_COLOR`, and
-  `DEMO_SECURITY_MODE`. `APP_VERSION` is intentionally omitted so the value
-  stamped into the image by the release workflow remains authoritative.
+- [`configmap.yaml`](k8s/examples/configmap.yaml) sets gameplay defaults
+  (`MAX_LEVEL`, `ALLOW_CLIENT_CONFIG_OVERRIDE`, `GHOSTS_RELEASE_ALL`,
+  `GHOST_DIFFICULTY`), eBee theme flags, variant metadata, and
+  `DEMO_SECURITY_MODE`. It omits `APP_VERSION` so the image build value stays
+  authoritative.
 - [`deployment-env-patch.yaml`](k8s/examples/deployment-env-patch.yaml)
   wires those values into a Deployment via `envFrom`.
 - [`multi-role-deployment.yaml`](k8s/examples/multi-role-deployment.yaml)
@@ -361,7 +393,7 @@ Example ConfigMap and patch files live under [`k8s/examples`](k8s/examples):
 The app can run as separate Kubernetes roles from one image for Cilium demos:
 
 ```bash
-APP_ROLE=web|score|user|config|topology|incident|grpc
+APP_ROLE=web|score|user|grpc
 ```
 
 When `SCORE_SERVICE_URL` or `USER_SERVICE_URL` is set on the `web` role, the
@@ -414,7 +446,7 @@ gameplay is unaffected when controls are disabled.
 
 ### Synthetic user simulator
 
-The app image includes a dependency-free simulator that creates realistic
+The app image includes a user simulator that creates realistic
 frontend-style sessions. It fetches the browser shell, reads `/config` and
 `/location`, creates user IDs, posts user stats during simulated gameplay,
 refreshes highscores, and occasionally submits plausible scores.
@@ -460,7 +492,7 @@ in `test/movement.test.js` and pins the wall/teleport bug fixes documented in
 src/
   app.js              Express 5 app factory
   server.js           Boots adapter + http server, graceful shutdown
-  config/index.js     dotenv + zod validation
+  config/index.js     Node 22 env file loading + zod validation
   logger.js           pino logger
   metrics.js          Lightweight Prometheus metrics (no deps)
   db/
@@ -484,7 +516,7 @@ public/               Static game assets (served as-is)
 views/                Pug error template
 test/                 Tests
 k8s/examples/         Kubernetes, Cilium, Tetragon, and Prometheus manifests
-docker/Dockerfile     Multi-stage, Node 22 on Debian 13, distroless non-root, HEALTHCHECK
+docker/Dockerfile     Multi-stage, Node 22 on Debian 13, distroless non-root
 docker-compose.yml    memory / mongo / postgres profiles
 ```
 
