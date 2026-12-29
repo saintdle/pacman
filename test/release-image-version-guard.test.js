@@ -5,10 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { assertReleaseImageTagAbsent, inspectDockerHubReleaseTag } from '../tools/guard-release-image-version.js';
+import { assertReleaseImageTagAbsent, inspectDockerHubReleaseTag } from '../tools/release.mjs';
 
-const resolver = fileURLToPath(new URL('../tools/resolve-release-version.js', import.meta.url));
-const policy = fileURLToPath(new URL('../tools/release-policy.js', import.meta.url));
+const releaseCli = fileURLToPath(new URL('../tools/release.mjs', import.meta.url));
 const syntheticCredentials = { username: 'fixture-user', password: 'fixture-token' };
 const imageName = 'docker.io/saintdle/pacman';
 
@@ -61,7 +60,7 @@ function mockFetch(manifestStatus, { tokenStatus = 200, networkFailureAt } = {})
 }
 
 function resolverResult(directory, sha, base) {
-  return spawnSync(process.execPath, [resolver], {
+  return spawnSync(process.execPath, [releaseCli, 'resolve'], {
     cwd: directory,
     encoding: 'utf8',
     env: childEnv({
@@ -88,7 +87,7 @@ test('a tag left behind after the image push blocks the missing GitHub release-t
       RELEASE_VERSION: '0.7.8',
       LATEST_RELEASE: '0.7.7',
     };
-    const plan = spawnSync(process.execPath, [policy], {
+    const plan = spawnSync(process.execPath, [releaseCli, 'policy'], {
       encoding: 'utf8',
       env: childEnv(policyEnv),
     });
@@ -97,7 +96,7 @@ test('a tag left behind after the image push blocks the missing GitHub release-t
 
     const outputPath = join(directory, 'github-output.txt');
     writeFileSync(outputPath, '');
-    const hostedPlan = spawnSync(process.execPath, [policy], {
+    const hostedPlan = spawnSync(process.execPath, [releaseCli, 'policy'], {
       encoding: 'utf8',
       env: { ...childEnv(policyEnv), GITHUB_OUTPUT: outputPath },
     });

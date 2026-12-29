@@ -92,15 +92,23 @@ test('postgres adapter: insertScore + listTopScores', async (t) => {
   assert.equal(top.length, 2);
   assert.equal(top[0].name, 'B');
   assert.equal(top[1].name, 'C');
+  const page2 = await adapter.listTopScores(2, { offset: 1 });
+  assert.deepEqual(page2.map((r) => r.name), ['C', 'A']);
+  assert.equal(await adapter.countScores(), 3);
 });
 
 test('postgres adapter: createUser + updateUserStats + listUserStats', async (t) => {
   if (!enabled) return skip(t, 'set RUN_ADAPTER_TESTS=1 to enable');
-  const { id } = await adapter.createUser();
+  const { id } = await adapter.createUser('Hero');
   assert.ok(id);
   await adapter.updateUserStats(id, { cloud: 'gcp', score: 50, level: 2 });
   const stats = await adapter.listUserStats();
   const ours = stats.find((s) => s.score === 50);
   assert.ok(ours);
+  assert.equal(ours.name, 'Hero');
   assert.equal(ours.txncount, 1);
+  await assert.rejects(
+    adapter.updateUserStats('not-a-uuid', { cloud: 'gcp', score: 1, level: 1 }),
+    (err) => err.status === 400 && /invalid userId format/.test(err.message),
+  );
 });

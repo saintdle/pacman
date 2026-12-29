@@ -161,7 +161,7 @@ securityContext:
   capabilities:
     drop: ["ALL"]
 # -- ServiceAccount used by the pacman Deployment. Granted cluster-scoped
-# get/watch/list on pods and nodes (used by the in-app location probe).
+# get on nodes (used by the in-app location probe).
 serviceAccount:
   create: true
   name: ""

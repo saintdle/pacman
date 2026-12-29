@@ -6,7 +6,6 @@ on:
     paths:
       - '.dockerignore'
       - '.nvmrc'
-      - 'charts/pacman/**'
       - 'docker/Dockerfile'
       - 'package.json'
       - 'package-lock.json'
@@ -15,7 +14,8 @@ on:
       - 'src/**'
       - 'tools/demo-exec-probe.js'
       - 'tools/healthcheck.js'
-      - 'views/**'
+      - 'tools/simulate-users.js'
+      - 'tools/simulator/**'
       - 'demo-fixtures/**'
   workflow_dispatch:
     inputs:
@@ -80,7 +80,7 @@ jobs:
           RELEASE_BUMP: ${{ inputs.release_bump }}
         run: |
           set -euo pipefail
-          release_output=$(node tools/resolve-release-version.js)
+          release_output=$(node tools/release.mjs resolve)
           printf '%s\n' "$release_output" >> "$GITHUB_OUTPUT"
           version=$(printf '%s\n' "$release_output" | awk -F= '$1 == "version" { print $2 }')
           source=$(printf '%s\n' "$release_output" | awk -F= '$1 == "source" { print $2 }')
@@ -94,7 +94,7 @@ jobs:
           EXISTING_RELEASE: ${{ steps.version.outputs.existing_release }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
           LATEST_RELEASE: ${{ steps.version.outputs.latest_release }}
-        run: node tools/release-policy.js
+        run: node tools/release.mjs policy
 
       - name: Read existing release image digest
         id: existing
@@ -130,7 +130,7 @@ jobs:
           VERSION_TAG: ${{ steps.version.outputs.version }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: node tools/guard-release-image-version.js
+        run: node tools/release.mjs guard-image
 
       - name: Log in to Docker Hub
         if: steps.policy.outputs.publish == 'true'
@@ -295,7 +295,7 @@ jobs:
               echo "Unable to inspect $IMAGE_NAME:$VERSION_TAG after 5 attempts" >&2
               exit 1
             fi
-            node tools/release-policy.js verify-digest "$RELEASE_IMAGE_DIGEST" "$version_digest"
+            node tools/release.mjs verify-digest "$RELEASE_IMAGE_DIGEST" "$version_digest"
             image_digest=$RELEASE_IMAGE_DIGEST
             echo "Verified existing release $IMAGE_NAME:$VERSION_TAG at recorded digest $image_digest"
           else

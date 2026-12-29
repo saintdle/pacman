@@ -8,8 +8,6 @@ export function versionRouter() {
     const deps = {};
     if (config.SCORE_SERVICE_URL) deps.score = config.SCORE_SERVICE_URL;
     if (config.USER_SERVICE_URL) deps.user = config.USER_SERVICE_URL;
-    if (config.CONFIG_SERVICE_URL) deps.config = config.CONFIG_SERVICE_URL;
-    if (config.TOPOLOGY_SERVICE_URL) deps.topology = config.TOPOLOGY_SERVICE_URL;
 
     res.json({
       app: 'pacman',

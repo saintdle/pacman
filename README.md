@@ -336,14 +336,14 @@ Example ConfigMap and patch files live under [`k8s/examples`](k8s/examples):
   creates a Prometheus `ServiceMonitor` to scrape the `/metrics`
   endpoint on all Pac-Man roles.
 - [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml)
-  adds Tetragon `TracingPolicy` resources for file-access and
+  adds Tetragon `TracingPolicyNamespaced` resources for file-access and
   process-exec tracing, triggered by the demo incident probe endpoints.
 - [`kustomization.yaml`](k8s/examples/kustomization.yaml) applies the base
-  ConfigMap and multi-role Deployment without requiring optional CRDs.
-- [`overlays/cilium`](k8s/examples/overlays/cilium),
-  [`overlays/prometheus`](k8s/examples/overlays/prometheus), and
-  [`overlays/tetragon`](k8s/examples/overlays/tetragon) apply optional
-  CRD-backed resources only when those controllers are installed.
+  ConfigMap and multi-role Deployment without requiring optional CRDs. Apply
+  [`cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml),
+  [`prometheus-servicemonitor.yaml`](k8s/examples/prometheus-servicemonitor.yaml),
+  or [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml)
+  directly with `kubectl apply -f` when those controllers are installed.
 - [`helm-values.yaml`](k8s/examples/helm-values.yaml) preserves a historical
   demo-values example for chart `0.7.17` and app image `0.7.16`. See
   [`k8s/examples/README.md`](k8s/examples/README.md) for the verified

@@ -29,8 +29,6 @@ export function createApp({ db }) {
   const app = express();
 
   app.set('trust proxy', config.TRUST_PROXY);
-  app.set('views', path.join(repoRoot, 'views'));
-  app.set('view engine', 'pug');
 
   app.locals.db = db;
 
@@ -72,11 +70,10 @@ export function createApp({ db }) {
     const status = err.status ?? 500;
     if (status >= 500) req.log?.error({ err }, 'request failed');
     if (res.headersSent) return;
-    res.status(status);
-    res.render('error', {
-      message: err.message,
-      error: app.get('env') === 'development' ? err : { status },
-    });
+    const message = status >= 500 && app.get('env') === 'production'
+      ? 'Internal Server Error'
+      : err.message;
+    res.status(status).json({ error: message, status });
   });
 
   return app;

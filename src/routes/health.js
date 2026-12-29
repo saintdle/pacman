@@ -9,8 +9,6 @@ const UPSTREAM_PROBE_TIMEOUT_MS = 750;
 const UPSTREAMS = [
   ['score', 'SCORE_SERVICE_URL'],
   ['user', 'USER_SERVICE_URL'],
-  ['config', 'CONFIG_SERVICE_URL'],
-  ['topology', 'TOPOLOGY_SERVICE_URL'],
 ];
 
 async function probeUpstream(url, probePath) {

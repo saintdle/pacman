@@ -2,6 +2,23 @@ name: Pac-Man chart CI
 
 on:
   pull_request:
+    paths:
+      - 'charts/pacman/**'
+      - 'test/chart/**'
+      - 'tools/check-pacman-lifecycle.mjs'
+      - 'tools/check-kubernetes-image-identity.js'
+      - 'docker/Dockerfile'
+      - 'src/**'
+      - 'public/**'
+      - 'proto/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'demo-fixtures/**'
+      - 'tools/healthcheck.js'
+      - 'tools/demo-exec-probe.js'
+      - 'tools/simulate-users.js'
+      - 'tools/simulator/**'
+      - '.github/workflows/chart-ci.yml'
   push:
     branches: [main]
     paths:
@@ -16,9 +33,6 @@ concurrency:
 
 env:
   CHART_DIR: charts/pacman
-  SOURCE_CHART_REPOSITORY: saintdle/helm-charts
-  SOURCE_CHART_SHA: c24c5267340a58259cf3d7c8f337ace4c19d1d7a
-  MIGRATION_BASELINE_SHA: 4cc1b880ca6ca7359869057a1f4e822d9fd00ed4
   KIND_VERSION: v0.30.0
 
 jobs:
@@ -32,31 +46,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Confirm source identity
-        run: |
-          set -euo pipefail
-          checkout_sha=$(git rev-parse HEAD)
-          if [[ "$checkout_sha" != "$GITHUB_SHA" ]]; then
-            echo "Checked-out source $checkout_sha does not match event source $GITHUB_SHA." >&2
-            exit 1
-          fi
-
-      - name: Check out immutable migration baseline
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          repository: ${{ github.repository }}
-          ref: ${{ env.MIGRATION_BASELINE_SHA }}
-          path: migration-baseline
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Check out pinned chart source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          repository: ${{ env.SOURCE_CHART_REPOSITORY }}
-          ref: ${{ env.SOURCE_CHART_SHA }}
-          path: donor-chart
-          persist-credentials: false
+          node-version-file: .nvmrc
 
       - name: Set up Helm
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5
@@ -67,68 +60,31 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v yq >/dev/null 2>&1 || ! yq --version 2>&1 | grep -q 'mikefarah/yq'; then
-            command -v go >/dev/null 2>&1 || {
-              echo "Go is required to install the pinned yq fallback." >&2
-              exit 1
-            }
             install_dir="$RUNNER_TEMP/pacman-chart-tools"
             mkdir -p "$install_dir"
             GOBIN="$install_dir" go install github.com/mikefarah/yq/v4@v4.47.2
-            export PATH="$install_dir:$PATH"
             echo "$install_dir" >> "$GITHUB_PATH"
           fi
-          yq --version
 
       - name: Lint chart
         run: helm lint "$CHART_DIR"
 
-      - name: Verify application probe contract
-        run: bash tools/check-pacman-probes.sh "$CHART_DIR"
-
-      - name: Verify PostgreSQL migration lifecycle
-        run: bash tools/check-pacman-postgres-migration.sh "$CHART_DIR"
-
-      - name: Verify fault-demo contract
-        run: bash tools/check-pacman-fault-demo.sh "$CHART_DIR"
-
-      - name: Verify optional-resource contract
-        run: bash tools/check-pacman-optional-resources.sh "$CHART_DIR"
-
-      - name: Verify editable candidate chart and immutable migration baseline
-        env:
-          PACMAN_MIGRATION_BASELINE_REPO: migration-baseline
-          PACMAN_PINNED_SOURCE_REPO: donor-chart
-          PACMAN_CANDIDATE_CHART: charts/pacman
-        run: node --test test/pacman-chart-migration-baseline.test.js
-
-      - name: Verify single chart publishing authority
-        run: bash tools/check-pacman-publisher-authority.sh
+      - name: Run chart contract tests
+        run: npm run test:chart
 
   candidate-lifecycle:
     name: chart-lifecycle (${{ matrix.database }})
-    # Temporary Mongo compatibility bridge: qualify the actual hosted kernel before Mongo starts.
-    # Retire this bridge by 2027-04-17; see https://github.com/actions/runner-images/issues/14254
-    # and https://raw.githubusercontent.com/actions/runner-images/main/images/ubuntu/Ubuntu2204-Readme.md.
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         database: [mongo, postgres]
-        include:
-          - database: mongo
-            runner: ubuntu-22.04
-          - database: postgres
-            runner: ubuntu-latest
     steps:
       - name: Check out exact pull request source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-
-      - name: Preflight Mongo CI runtime
-        if: ${{ matrix.database == 'mongo' }}
-        run: bash tools/check-pacman-lifecycle.sh --mongo-runtime-preflight
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -160,10 +116,6 @@ jobs:
           grep -F "kind-linux-${kind_arch}" "$temp_dir/kind-linux-${kind_arch}.sha256sum" \
             | (cd "$temp_dir" && sha256sum -c --status)
           sudo install -m 0755 "$temp_dir/kind-linux-${kind_arch}" /usr/local/bin/kind
-          kind version
-          kubectl version --client=true
 
       - name: Run candidate install and upgrade lifecycle
-        env:
-          DATABASE: ${{ matrix.database }}
-        run: bash tools/check-pacman-lifecycle.sh "$CHART_DIR" . "$DATABASE"
+        run: node tools/check-pacman-lifecycle.mjs "$CHART_DIR" . "${{ matrix.database }}"

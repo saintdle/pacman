@@ -533,12 +533,86 @@ test('POST /user/stats returns a real 5xx (not a disguised 200) when the databas
   }
 });
 
-test('unknown route returns 500-or-better with our error template', async () => {
+test('unknown route returns 404 JSON error', async () => {
   const res = await request(app).get('/this-route-does-not-exist');
   assert.equal(res.status, 404);
+  assert.equal(res.body.status, 404);
+  assert.equal(typeof res.body.error, 'string');
 });
 
-test('GET /config exposes maxLevel from server config', async () => {
+test('GET /metrics groups # HELP and # TYPE directly above each metric family', async () => {
+  const res = await request(app).get('/metrics');
+  assert.equal(res.status, 200);
+  let activeFamily = null;
+  for (const line of res.text.split('\n')) {
+    if (!line) continue;
+    if (line.startsWith('# TYPE ')) {
+      activeFamily = line.split(' ')[2];
+    } else if (!line.startsWith('#')) {
+      const sampleName = line.slice(0, line.indexOf('{'));
+      assert.ok(
+        sampleName === activeFamily
+          || sampleName === `${activeFamily}_bucket`
+          || sampleName === `${activeFamily}_sum`
+          || sampleName === `${activeFamily}_count`,
+        `sample "${sampleName}" appeared under # TYPE "${activeFamily}"`,
+      );
+    }
+  }
+});
+
+test('POST /user/stats and /internal/user/stats preserve existing name, reject malformed bodies, and parse integers strictly', async () => {
+  const { id } = await db.createUser('PreservedPlayer');
+  const update = await request(app)
+    .post('/internal/user/stats')
+    .send({ userId: id, score: '250', level: '', lives: '3', elapsedTime: 'bad' });
+  assert.equal(update.status, 200);
+
+  const row = db.users.get(id);
+  assert.equal(row.name, 'PreservedPlayer');
+  assert.equal(row.score, 250);
+  assert.equal(row.level, null);
+  assert.equal(row.lives, 3);
+  assert.equal(row.elapsedTime, null);
+
+  const missingBody = await request(app).post('/user/stats').type('json').send(null);
+  assert.equal(missingBody.status, 400);
+});
+
+test('POST /highscores rejects scores above 32-bit INT_MAX even with MAX_LEVEL=unlimited', async () => {
+  const previous = config.MAX_LEVEL;
+  try {
+    config.MAX_LEVEL = 'unlimited';
+    const res = await request(app)
+      .post('/highscores')
+      .send({ name: 'OVERFLOW', score: 2_147_483_648, level: 1_000_000 });
+    assert.equal(res.status, 400);
+  } finally {
+    config.MAX_LEVEL = previous;
+  }
+});
+
+test('MemoryAdapter bounds storage growth and PostgresAdapter rejects non-UUID userId with 400', async () => {
+  const capped = new MemoryAdapter({ maxScores: 3, maxUsers: 2 });
+  for (let score of [10, 50, 20, 40]) await capped.insertScore({ name: 'P', score, level: 1 });
+  assert.equal(await capped.countScores(), 3);
+  assert.deepEqual((await capped.listTopScores(3)).map((r) => r.score), [50, 40, 20]);
+  assert.deepEqual((await capped.listTopScores(1, { offset: 1 })).map((r) => r.score), [40]);
+
+  await capped.createUser('u1');
+  await capped.createUser('u2');
+  await capped.createUser('u3');
+  assert.equal(capped.users.size, 2);
+
+  const { PostgresAdapter } = await import('../src/db/postgres.js');
+  const pg = new PostgresAdapter({}, { pool: { query: async () => { throw new Error('should not query'); } } });
+  await assert.rejects(
+    () => pg.updateUserStats('not-a-uuid', { score: 10 }),
+    (err) => err.status === 400,
+  );
+});
+
+test('GET /config exposes maxLevel and liveStatsMaxAgeSeconds from server config', async () => {
   const res = await request(app).get('/config');
   assert.equal(res.status, 200);
   // Default MAX_LEVEL in src/config/index.js is 10 when the env var is not set.
@@ -549,6 +623,7 @@ test('GET /config exposes maxLevel from server config', async () => {
   assert.equal(typeof res.body.allowClientOverride, 'boolean');
   assert.equal(typeof res.body.ebeeMode, 'boolean');
   assert.equal(typeof res.body.allowEbeeModeOverride, 'boolean');
+  assert.equal(typeof res.body.liveStatsMaxAgeSeconds, 'number');
 });
 
 test('GET /config/schema describes client-visible config fields', async () => {

@@ -11,6 +11,7 @@ export function getClientConfig() {
     appVariant: config.APP_VARIANT,
     appColor: config.APP_COLOR,
     liveStatsPageSize: config.LIVE_STATS_PAGE_SIZE,
+    liveStatsMaxAgeSeconds: config.LIVE_STATS_MAX_AGE_SECONDS,
     simulatedUsersEnabled: config.SIMULATED_USERS_ENABLED,
   };
 }

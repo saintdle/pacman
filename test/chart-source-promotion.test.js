@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { applyChartSourcePromotion, planChartSourceProposal, planChartSourcePromotion, promoteChartSourceMetadata, readChartSourceMetadata, resolveNextChartVersion, selectPendingChartSourceProposalState } from '../tools/pacman-chart-source-promotion.mjs';
+import { applyChartSourcePromotion, planChartSourcePromotion, promoteChartSourceMetadata, readChartSourceMetadata, resolveNextChartVersion } from '../tools/pacman-chart-source-promotion.mjs';
 
 const digest = (letter) => `sha256:${letter.repeat(64)}`;
 
@@ -119,57 +119,39 @@ test('tracked generic raw app images conform to the authoritative chart reposito
   }
 });
 
-test('a verified open proposal preserves ordering and rejects conflicting immutable identity', () => {
-  const candidate = { version: '0.7.18', imageDigest: digest('b'), reference: 'https://github.com/saintdle/pacman/releases/download/pacman-v0.7.18/app-release-record.json', sha256: 'a'.repeat(64), sourceCommit: 'c'.repeat(40) };
-  const pending = { schema_version: 1, kind: 'pacman-chart-source-promotion-state', mode: 'automatic', app: candidate, chartVersion: '0.7.19' };
-  const proposal = { state: 'OPEN', isCrossRepository: false, headRefName: 'automation/pacman-chart-source', headRefOid: 'd'.repeat(40), baseRefName: 'main', baseRefOid: 'e'.repeat(40) };
-  assert.deepEqual(selectPendingChartSourceProposalState({ state: pending, pullRequests: [proposal], branchSha: 'd'.repeat(40), baseSha: 'e'.repeat(40) }), pending);
-  assert.equal(planChartSourceProposal({ candidate, pending, current: { appVersion: '0.7.16', imageDigest: digest('a'), chartVersion: '0.7.17' } }).reason, 'same-pending-promotion');
-  assert.throws(() => planChartSourceProposal({ candidate: { ...candidate, sha256: 'f'.repeat(64) }, pending, current: { appVersion: '0.7.16', imageDigest: digest('a'), chartVersion: '0.7.17' } }), /conflicts/);
-  assert.equal(selectPendingChartSourceProposalState({ state: pending, pullRequests: [{ ...proposal, state: 'CLOSED' }], branchSha: 'd'.repeat(40), baseSha: 'e'.repeat(40) }), null);
+test('rollback explicitly proposes the requested verified release', () => {
+  assert.deepEqual(planChartSourcePromotion({
+    mode: 'rollback',
+    appVersion: '0.7.15', imageDigest: digest('a'),
+    currentAppVersion: '0.7.16', currentImageDigest: digest('d'), currentChartVersion: '0.7.17',
+  }), { promotion: 'update', reason: 'explicit-rollback', chartVersion: '0.7.18' });
+
+  assert.throws(() => planChartSourcePromotion({
+    mode: 'rollback',
+    appVersion: '0.7.16', imageDigest: digest('a'),
+    currentAppVersion: '0.7.16', currentImageDigest: digest('d'), currentChartVersion: '0.7.17',
+  }), /older than the current app version/);
 });
 
-test('rollback is a verified proposal and resume requires its pending state', () => {
-  const rollback = { version: '0.7.15', imageDigest: digest('a'), reference: 'https://github.com/saintdle/pacman/releases/download/pacman-v0.7.15/app-release-record.json', sha256: 'b'.repeat(64), sourceCommit: 'c'.repeat(40) };
-  const current = { appVersion: '0.7.16', imageDigest: digest('d'), chartVersion: '0.7.17' };
-  const proposal = planChartSourceProposal({ mode: 'rollback', candidate: rollback, current, rollbackReason: 'Restore the verified previous release' });
-  assert.equal(proposal.action, 'rollback-proposal');
-  assert.equal(proposal.candidate.reference, rollback.reference);
-  assert.equal(planChartSourceProposal({ mode: 'resume', candidate: rollback, current: { appVersion: rollback.version, imageDigest: rollback.imageDigest, chartVersion: proposal.chartVersion }, state: { mode: 'rollback' } }).action, 'resume');
-  assert.deepEqual(planChartSourceProposal({ mode: 'resume', candidate: rollback, current: { appVersion: '0.9.0', imageDigest: digest('e'), chartVersion: '3.0.0' }, state: { mode: 'rollback' } }), { action: 'noop', reason: 'resume-target-is-older-than-current' });
-  assert.throws(() => planChartSourceProposal({ mode: 'resume', candidate: rollback, current, state: { mode: 'automatic' } }), /pending rollback/);
-});
-
-test('workflow gates proposal creation on the guard output and exposes verified rollback and resume controls', () => {
+test('workflow triggers on releases, uses paginated tag lookup, and exposes verified rollback controls', () => {
   const workflow = readFileSync(new URL('../.github/workflows/chart-source-promotion.yml', import.meta.url), 'utf8');
   assert.match(workflow, /^ {2}repository_dispatch:\n {4}types: \[pacman-release\]$/m, 'same-repository release notifications must wake the app-owned promoter');
   assert.match(workflow, /^ {2}release:\n {4}types: \[published\]$/m, 'release publication must remain a promoter trigger');
-  assert.match(workflow, /^ {2}schedule:\n {4}- cron: '37 \* \* \* \*'$/m, 'scheduled reconciliation must remain enabled');
+  assert.doesNotMatch(workflow, /^ {2}schedule:/m, 'hourly cron polling is retired');
   assert.match(workflow, /^ {2}workflow_dispatch:\n/m, 'manual reconciliation and rollback controls must remain enabled');
   assert.match(workflow, /EVENT_RELEASE_TAG: \$\{\{ github\.event\.release\.tag_name \|\| '' \}\}/);
   assert.match(workflow, /if \[\[ -z "\$release_tag" \]\]; then[\s\S]*?gh release list --repo saintdle\/pacman --limit 1 --exclude-drafts --exclude-pre-releases/);
   assert.match(workflow, /node tools\/release-records\.js verify-app/);
   assert.doesNotMatch(workflow, /github\.event\.client_payload/, 'dispatch payload must not select or supply release authority');
-  assert.match(workflow, /id: proposal/);
-  assert.match(workflow, /Preserve only a verified pending chart source proposal/);
-  assert.match(workflow, /Read the merged promotion state/);
-  assert.match(workflow, /CURRENT_STATE: \$\{\{ steps\.current-state\.outputs\.state \|\| '' \}\}/);
-  assert.match(workflow, /--json state,headRefName,headRefOid,baseRefName,baseRefOid,isCrossRepository/);
-  assert.match(workflow, /echo "create=false" >> "\$GITHUB_OUTPUT"/);
-  assert.match(workflow, /if: steps\.authority\.outputs\.active == 'true' && steps\.plan\.outputs\.action != '' && steps\.plan\.outputs\.action != 'noop'/);
-  assert.match(workflow, /if: steps\.authority\.outputs\.active == 'true' && steps\.plan\.outputs\.action != '' && steps\.plan\.outputs\.action != 'noop' && steps\.proposal\.outputs\.create == 'true' && steps\.pending\.outputs\.open != 'true'/);
-  assert.match(workflow, /options: \[reconcile, rollback, resume\]/);
+  assert.match(workflow, /gh api --paginate repos\/saintdle\/helm-charts\/git\/matching-refs\/tags\/pacman-/);
+  assert.match(workflow, /options: \[reconcile, rollback\]/);
   assert.match(workflow, /PROMOTION_MODE: \$\{\{ inputs\.mode \|\| 'reconcile' \}\}/);
-  assert.match(workflow, /ROLLBACK_APP_RECORD_REFERENCE: \$\{\{ inputs\.rollback_app_record_ref \|\| '' \}\}/);
-  assert.match(workflow, /ROLLBACK_APP_RECORD_SHA256: \$\{\{ inputs\.rollback_app_record_sha256 \|\| '' \}\}/);
-  assert.match(workflow, /<<< "\$ROLLBACK_APP_RECORD_REFERENCE"/);
-  assert.match(workflow, /"\$APP_RECORD_REFERENCE" == "\$ROLLBACK_APP_RECORD_REFERENCE" && "\$APP_RECORD_SHA256" == "\$ROLLBACK_APP_RECORD_SHA256"/);
+  assert.match(workflow, /TARGET_RELEASE_TAG: \$\{\{ inputs\.target_release_tag \|\| '' \}\}/);
   assert.ok(workflowRunScripts(workflow).length > 0, 'workflow must expose shell steps for input-safety assertions');
   assert.doesNotMatch(workflowRunScripts(workflow).join('\n'), /\$\{\{\s*inputs\./, 'manual inputs must be passed through the step environment');
-  assert.match(workflow, /rollback_app_record_ref/);
-  assert.match(workflow, /Rollback identity does not match the verified app release record/);
-  assert.match(workflow, /branch="\$branch-\$APP_VERSION"/);
-  assert.match(workflow, /git add charts\/pacman\/Chart\.yaml charts\/pacman\/values\.yaml k8s\/examples\/multi-role-deployment\.yaml k8s\/examples\/postgres-example\.yaml pacman-chart-source-promotion-state\.json/);
+  assert.match(workflow, /branch="automation\/pacman-chart-source-\$APP_VERSION"/);
+  assert.match(workflow, /git add charts\/pacman\/Chart\.yaml charts\/pacman\/values\.yaml k8s\/examples\/multi-role-deployment\.yaml k8s\/examples\/postgres-example\.yaml/);
+  assert.doesNotMatch(workflow, /pacman-chart-source-promotion-state\.json/);
 });
 
 test('source proposal workflow commits with the configured GitHub bot author and committer', () => {

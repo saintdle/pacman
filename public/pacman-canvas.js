@@ -152,11 +152,11 @@ function geronimo() {
             url: "location/metadata",
             timeout: 30000, // wait no more than 30 seconds
             success: function(msg){
-                $(".cloudprovider").append("<b>" + msg['cloud'] + "</b>");
+                $(".cloudprovider").append("<b>" + escapeHtml(msg['cloud']) + "</b>");
                 game.cloudProvider = msg['cloud'];
-                $(".zone").append("<b>" + msg['zone'] + "</b>");
+                $(".zone").append("<b>" + escapeHtml(msg['zone']) + "</b>");
                 game.zone = msg['zone'];
-                $(".host").append("<b>" + msg['host'] + "</b>");
+                $(".host").append("<b>" + escapeHtml(msg['host']) + "</b>");
                 game.host = msg['host'];
                 updateKubernetesUsageInfo();
             },

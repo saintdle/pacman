@@ -5,7 +5,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appReleaseRecordReference, parseAppReleaseRecord, serializeAppReleaseRecord, sha256Hex } from './release-records.js';
-import { readDistributionChartPublisherAuthority } from './chart-publisher-authority.mjs';
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const commitPattern = /^[a-f0-9]{40}$/;
@@ -179,8 +178,6 @@ async function inspectHelmPackage(packagePath, expected, run = execFileSync) {
 }
 
 export async function publishPacmanChartArtifact({ event, sourceRoot, token, fetch: fetchRequest = fetch, run = execFileSync }) {
-  const authority = await readDistributionChartPublisherAuthority({ token, fetch: fetchRequest });
-  if (authority !== 'pacman') return { status: 'skipped', reason: `distribution authority is ${authority}` };
   const workflowRun = event.workflow_run;
   const sourceCommit = workflowRun?.head_sha ?? event.inputs?.source_commit ?? process.env.GITHUB_SHA;
   const candidate = await verifyCandidateRun({ sourceCommit, event, token, fetch: fetchRequest });
@@ -286,11 +283,9 @@ export async function publishPacmanChartArtifact({ event, sourceRoot, token, fet
 }
 
 export async function validatePacmanChartCandidate({ event, token, fetch: fetchRequest = fetch }) {
-  const authority = await readDistributionChartPublisherAuthority({ token, fetch: fetchRequest });
-  if (authority !== 'pacman') return { active: false, authority };
   const sourceCommit = event.workflow_run?.head_sha ?? event.inputs?.source_commit ?? process.env.GITHUB_SHA;
   const candidate = await verifyCandidateRun({ sourceCommit, event, token, fetch: fetchRequest });
-  return { active: true, authority, sourceCommit, runId: candidate.runId };
+  return { sourceCommit, runId: candidate.runId };
 }
 
 async function main() {
@@ -301,15 +296,14 @@ async function main() {
     const output = process.env.GITHUB_OUTPUT;
     if (output) {
       const { appendFileSync } = await import('node:fs');
-      appendFileSync(output, `active=${result.active}\n`);
-      if (result.sourceCommit) appendFileSync(output, `source_commit=${result.sourceCommit}\n`);
-      if (result.runId) appendFileSync(output, `candidate_run_id=${result.runId}\n`);
+      appendFileSync(output, `source_commit=${result.sourceCommit}\n`);
+      appendFileSync(output, `candidate_run_id=${result.runId}\n`);
     }
-    console.log(result.active ? `validated candidate ${result.sourceCommit}` : `skipped; helm-charts authority is ${result.authority}`);
+    console.log(`validated candidate ${result.sourceCommit}`);
     return;
   }
   const result = await publishPacmanChartArtifact({ event, sourceRoot, token: process.env.RELEASE_AUTOMATION_TOKEN });
-  console.log(`${result.status}: ${result.reason ?? `${result.chartVersion} from ${result.sourceCommit}`}`);
+  console.log(`${result.status}: ${result.chartVersion} from ${result.sourceCommit}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

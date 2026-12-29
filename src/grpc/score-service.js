@@ -62,7 +62,7 @@ export function createScoreService(db, { logger, maxLevel = config.MAX_LEVEL } =
 
     async listScores(call, callback) {
       try {
-        const limit = call.request.limit > 0 ? call.request.limit : 10;
+        const limit = call.request.limit > 0 ? Math.min(call.request.limit, 100) : 10;
         const scores = await db.listTopScores(limit);
         callback(null, { scores });
       } catch (err) {
@@ -80,7 +80,7 @@ export async function startGrpcScoreServer({ db, host = '0.0.0.0', port = 9090, 
   const boundPort = await new Promise((resolve, reject) => {
     server.bindAsync(bindAddress, grpc.ServerCredentials.createInsecure(), (err, allocatedPort) => {
       if (err) return reject(err);
-      logger?.info?.({ host, port }, 'pacman grpc score service listening');
+      logger?.info?.({ host, port: allocatedPort }, 'pacman grpc score service listening');
       resolve(allocatedPort);
     });
   });

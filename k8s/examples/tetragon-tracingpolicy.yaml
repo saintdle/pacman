@@ -1,56 +1,57 @@
-# Tetragon TracingPolicy for Pac-Man demo incident probes.
+# Tetragon TracingPolicyNamespaced examples for Pac-Man demo incident probes.
 #
-# Traces the exec and file-read operations triggered by the demo incident
-# endpoints (POST /demo/incidents/exec-probe and POST /demo/incidents/file-probe).
-# Useful for demonstrating Tetragon's runtime security observability alongside
-# Cilium network policies.
+# Traces the file-read and exec operations triggered by the demo incident
+# endpoints (POST /demo/incidents/file-probe and POST /demo/incidents/exec-probe)
+# on the multi-role Deployment (pacman-web in namespace pacman-demo).
 ---
 apiVersion: cilium.io/v1alpha1
-kind: TracingPolicy
+kind: TracingPolicyNamespaced
 metadata:
   name: pacman-demo-file-access
+  namespace: pacman-demo
 spec:
+  podSelector:
+    matchLabels:
+      app: pacman
+      role: web
   kprobes:
-    - call: fd_install
-      syscall: false
+    - call: sys_openat
+      syscall: true
       args:
         - index: 0
           type: int
         - index: 1
-          type: "file"
+          type: string
       selectors:
         - matchArgs:
             - index: 1
-              operator: Prefix
+              operator: Equal
               values:
-                - "/etc/hostname"
-                - "/etc/passwd"
-                - "/etc/shadow"
-                - "/proc/self"
-          matchNamespaces:
-            - namespace: Mnt
-              operator: NotIn
-              values:
-                - "host_mnt_ns"
+                - /app/demo-fixtures/synthetic-secret.txt
+          matchActions:
+            - action: Post
 ---
 apiVersion: cilium.io/v1alpha1
-kind: TracingPolicy
+kind: TracingPolicyNamespaced
 metadata:
   name: pacman-demo-process-exec
+  namespace: pacman-demo
 spec:
-  tracepoints:
-    - subsystem: sched
-      event: sched_process_exec
+  podSelector:
+    matchLabels:
+      app: pacman
+      role: web
+  kprobes:
+    - call: sys_execve
+      syscall: true
       args:
         - index: 0
-          type: nop
+          type: string
       selectors:
-        - matchNamespaces:
-            - namespace: Mnt
-              operator: NotIn
+        - matchArgs:
+            - index: 0
+              operator: Equal
               values:
-                - "host_mnt_ns"
-          matchBinaries:
-            - operator: In
-              values:
-                - "/usr/local/bin/node"
+                - /app/tools/demo-exec-probe.js
+          matchActions:
+            - action: Post

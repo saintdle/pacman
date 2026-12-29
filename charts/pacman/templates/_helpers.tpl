@@ -267,50 +267,36 @@ Call with the root context.
 {{- end -}}
 
 {{- define "pacman.validate" -}}
-{{- $db := .Values.database -}}
-{{- if not (or (eq $db "mongo") (eq $db "postgres")) -}}
-{{- fail (printf ".Values.database must be 'mongo' or 'postgres', got %q" $db) -}}
-{{- end -}}
 {{- $demo := .Values.demo -}}
 {{- $sim := .Values.simulator -}}
 {{- if and $demo.enabled (empty $demo.existingTokenSecret) -}}
 {{- fail ".Values.demo.existingTokenSecret is required when demo.enabled=true; Secret key 'token' must exist" -}}
 {{- end -}}
 {{- if or $sim.faults.enabled $sim.securityProbes.enabled -}}
-{{- if not $demo.enabled -}}
-{{- fail "simulator fault/security probe JSON requires demo.enabled=true and DEMO_SECURITY_MODE=true" -}}
-{{- end -}}
-{{- if not $sim.enabled -}}
-{{- fail "simulator fault/security probe JSON requires simulator.enabled=true" -}}
-{{- end -}}
-{{- if empty $demo.existingTokenSecret -}}
-{{- fail "simulator fault/security probe JSON requires demo.existingTokenSecret referencing a Secret with key 'token'" -}}
+{{- if not (and $demo.enabled $sim.enabled (not (empty $demo.existingTokenSecret))) -}}
+{{- fail "simulator faults/securityProbes require simulator.enabled=true, demo.enabled=true, and demo.existingTokenSecret" -}}
 {{- end -}}
 {{- end -}}
-{{- $seenFaultOps := dict -}}
 {{- if and $sim.faults.enabled (empty $sim.faults.rules) -}}
 {{- fail "simulator.faults.enabled requires at least one rule" -}}
 {{- end -}}
 {{- if and (not $sim.faults.enabled) (gt (len $sim.faults.rules) 0) -}}
 {{- fail "simulator.faults.rules must be empty when faults.enabled=false" -}}
 {{- end -}}
+{{- $seenFaultOps := dict -}}
 {{- range $index, $rule := $sim.faults.rules -}}
 {{- if gt $rule.delayMs.min $rule.delayMs.max -}}
 {{- fail (printf "simulator.faults.rules[%d].delayMs.min must be <= max" $index) -}}
 {{- end -}}
 {{- $rateTotal := addf $rule.errorRate $rule.delayRate -}}
-{{- if gt $rateTotal 1.0 -}}
-{{- fail (printf "simulator.faults.rules[%d] errorRate plus delayRate must not exceed 1" $index) -}}
-{{- end -}}
-{{- if empty $rateTotal -}}
-{{- fail (printf "simulator.faults.rules[%d] must enable an error or delay fault" $index) -}}
+{{- if or (gt $rateTotal 1.0) (empty $rateTotal) -}}
+{{- fail (printf "simulator.faults.rules[%d] errorRate + delayRate must be in (0, 1]" $index) -}}
 {{- end -}}
 {{- if and $rule.delayRate (not $rule.delayMs.max) -}}
 {{- fail (printf "simulator.faults.rules[%d].delayMs.max must be positive when delayRate is enabled" $index) -}}
 {{- end -}}
 {{- range $operation := $rule.operations -}}
-{{- $expectedRole := "" -}}
-{{- if hasPrefix "score" $operation -}}{{- $expectedRole = "score" -}}{{- else if hasPrefix "user" $operation -}}{{- $expectedRole = "user" -}}{{- else if eq $operation "pageView" -}}{{- $expectedRole = "web" -}}{{- end -}}
+{{- $expectedRole := ternary "score" (ternary "user" "web" (hasPrefix "user" $operation)) (hasPrefix "score" $operation) -}}
 {{- if and (ne $rule.targetRole "web") (ne $rule.targetRole $expectedRole) -}}
 {{- fail (printf "simulator.faults.rules[%d].targetRole %q does not support operation %q" $index $rule.targetRole $operation) -}}
 {{- end -}}
@@ -343,17 +329,14 @@ Call with the root context.
 {{- if and (not $sim.securityProbes.enabled) (gt (len $probeOps) 0) -}}
 {{- fail "simulator.securityProbes.operations must be empty when securityProbes.enabled=false" -}}
 {{- end -}}
-{{- if gt $probeRateTotal 10.0 -}}
-{{- fail "simulator.securityProbes combined ratePerSecond must not exceed 10" -}}
+{{- if or (gt $probeRateTotal 10.0) (gt $probeCountTotal 1000) -}}
+{{- fail "simulator.securityProbes combined ratePerSecond (<=10) or maxCount (<=1000) exceeded" -}}
 {{- end -}}
-{{- if gt $probeCountTotal 1000 -}}
-{{- fail "simulator.securityProbes combined maxCount must not exceed 1000" -}}
+{{- if and (has "fileProbe" $probeOps) (not $demo.fileProbeEnabled) -}}
+{{- fail "simulator.securityProbes fileProbe requires demo.fileProbeEnabled=true" -}}
 {{- end -}}
-{{- if ne $demo.fileProbeEnabled (has "fileProbe" $probeOps) -}}
-{{- fail "demo.fileProbeEnabled must match whether simulator.securityProbes.operations includes fileProbe" -}}
-{{- end -}}
-{{- if ne $demo.execProbeEnabled (has "execProbe" $probeOps) -}}
-{{- fail "demo.execProbeEnabled must match whether simulator.securityProbes.operations includes execProbe" -}}
+{{- if and (has "execProbe" $probeOps) (not $demo.execProbeEnabled) -}}
+{{- fail "simulator.securityProbes execProbe requires demo.execProbeEnabled=true" -}}
 {{- end -}}
 {{- if and .Values.ciliumNetworkPolicy.enabled (not .Values.roles.enabled) -}}
 {{- fail "ciliumNetworkPolicy.enabled requires roles.enabled=true" -}}
@@ -364,11 +347,8 @@ Call with the root context.
 {{- if and .Values.tetragon.enabled (not (or $demo.fileProbeEnabled $demo.execProbeEnabled)) -}}
 {{- fail "tetragon.enabled requires demo.fileProbeEnabled or demo.execProbeEnabled" -}}
 {{- end -}}
-{{- if and (not .Values.tetragon.enabled) (eq .Values.tetragon.fileProbeMode "enforce") -}}
-{{- fail "tetragon.fileProbeMode=enforce requires tetragon.enabled=true" -}}
-{{- end -}}
-{{- if and (not .Values.tetragon.enabled) (eq .Values.tetragon.execProbeMode "enforce") -}}
-{{- fail "tetragon.execProbeMode=enforce requires tetragon.enabled=true" -}}
+{{- if and (not .Values.tetragon.enabled) (or (eq .Values.tetragon.fileProbeMode "enforce") (eq .Values.tetragon.execProbeMode "enforce")) -}}
+{{- fail "tetragon enforce modes require tetragon.enabled=true" -}}
 {{- end -}}
 {{- if and (eq .Values.tetragon.fileProbeMode "enforce") (not $demo.fileProbeEnabled) -}}
 {{- fail "tetragon.fileProbeMode=enforce requires demo.fileProbeEnabled=true" -}}

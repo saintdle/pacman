@@ -28,7 +28,14 @@ export async function requestJson(baseUrl, path, { method = 'GET', body, headers
       redirect: 'error',
     });
     const text = await res.text();
-    const payload = text ? JSON.parse(text) : null;
+    let payload = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = { error: text };
+      }
+    }
 
     const elapsed = performance.now() - start;
     incCounter('pacman_upstream_requests_total', { target, method, status: String(res.status) });

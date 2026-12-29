@@ -7,8 +7,8 @@ metadata:
   labels: {{- include "pacman.frontend.labels" $ | nindent 4 }}
 rules:
   - apiGroups: [""]
-    resources: ["pods", "nodes"]
-    verbs: ["get", "watch", "list"]
+    resources: ["nodes"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

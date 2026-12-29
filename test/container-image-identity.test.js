@@ -10,12 +10,12 @@ import { assertPodImageIdentity } from '../tools/check-kubernetes-image-identity
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function runSmoke(env) {
+function runSmoke(env, expectedRevision = 'a'.repeat(40)) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [
       'tools/smoke-container-images.js',
       '--expected-revision',
-      'a'.repeat(40),
+      expectedRevision,
       'linux/arm64=pacman:healthy-stale',
     ], { cwd: repoRoot, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
@@ -102,7 +102,7 @@ if (args[0] === 'image' && args[1] === 'inspect') {
       PACMAN_TEST_IMAGE_REVISION: imageRevision,
       PACMAN_TEST_IMAGE_ID: `sha256:${'c'.repeat(64)}`,
       PACMAN_TEST_PORT: String(port),
-    });
+    }, expectedRevision);
 
     assert.equal(result.status, 1, `${result.signal ?? ''}\n${result.stdout}${result.stderr}`);
     assert.match(result.stderr, /container image identity mismatch/i);

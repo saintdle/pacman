@@ -1,6 +1,12 @@
-import 'dotenv/config';
 import { isIP } from 'node:net';
 import { z } from 'zod';
+
+// Load local .env via Node 22 stdlib when present (no dotenv dependency).
+try {
+  process.loadEnvFile();
+} catch (err) {
+  if (err?.code !== 'ENOENT') throw err;
+}
 
 const boolish = z
   .union([z.string(), z.boolean()])
@@ -55,7 +61,8 @@ const schema = z.object({
 
   // Demo/runtime metadata. APP_ROLE lets one image run separate Kubernetes
   // workloads for east-west, Gateway API, and Tetragon demos.
-  APP_ROLE: z.enum(['web', 'score', 'user', 'config', 'topology', 'incident', 'grpc']).default('web'),
+  // ponytail: re-add config/topology/incident roles and service URLs if those services are split out.
+  APP_ROLE: z.enum(['web', 'score', 'user', 'grpc']).default('web'),
   APP_VERSION: z.string().default('dev'),
   APP_VARIANT: z.string().default('stable'),
   APP_COLOR: z.string().default('#ffcc00'),
@@ -63,8 +70,6 @@ const schema = z.object({
   BUILD_DATE: z.string().default('unknown'),
   SCORE_SERVICE_URL: z.string().url().optional(),
   USER_SERVICE_URL: z.string().url().optional(),
-  CONFIG_SERVICE_URL: z.string().url().optional(),
-  TOPOLOGY_SERVICE_URL: z.string().url().optional(),
   TRUST_PROXY: trustProxy,
   READINESS_CHECK_UPSTREAMS: boolish.default(false),
 

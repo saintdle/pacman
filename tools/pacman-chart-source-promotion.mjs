@@ -4,9 +4,6 @@ import { pathToFileURL } from 'node:url';
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
-const checksumPattern = /^[0-9a-f]{64}$/;
-const commitPattern = /^[0-9a-f]{40}$/;
-const stateKind = 'pacman-chart-source-promotion-state';
 
 function fail(message) {
   throw new Error(message);
@@ -33,7 +30,7 @@ function patchVersion(version) {
   return [version[0], version[1], version[2] + 1];
 }
 
-export function resolveNextChartVersion(appVersionValue, currentChartVersionValue, releasedTags) {
+export function resolveNextChartVersion(appVersionValue, currentChartVersionValue, releasedTags = []) {
   const appVersion = parseVersion(appVersionValue, 'app version');
   const currentChartVersion = parseVersion(currentChartVersionValue, 'current chart version');
   let candidate = compareVersions(appVersion, currentChartVersion) > 0 ? appVersion : patchVersion(currentChartVersion);
@@ -42,11 +39,30 @@ export function resolveNextChartVersion(appVersionValue, currentChartVersionValu
   return formatVersion(candidate);
 }
 
-export function planChartSourcePromotion({ appVersion, imageDigest, currentAppVersion, currentImageDigest, currentChartVersion, releasedTags = [] }) {
+export function planChartSourcePromotion({
+  mode = 'reconcile',
+  appVersion,
+  imageDigest,
+  currentAppVersion,
+  currentImageDigest,
+  currentChartVersion,
+  releasedTags = [],
+}) {
+  if (!['reconcile', 'rollback'].includes(mode)) fail('unsupported promotion mode');
   const app = parseVersion(appVersion, 'app version');
   const currentApp = parseVersion(currentAppVersion, 'current app version');
   if (!digestPattern.test(imageDigest ?? '') || !digestPattern.test(currentImageDigest ?? '')) fail('image digests must be SHA-256 digests');
   const comparison = compareVersions(app, currentApp);
+
+  if (mode === 'rollback') {
+    if (comparison >= 0) fail('rollback target must be older than the current app version');
+    return {
+      promotion: 'update',
+      reason: 'explicit-rollback',
+      chartVersion: resolveNextChartVersion(appVersion, currentChartVersion, releasedTags),
+    };
+  }
+
   if (comparison < 0) return { promotion: 'noop', reason: 'older-app-release' };
   if (comparison === 0) {
     if (imageDigest !== currentImageDigest) fail('same app version has a conflicting image digest');
@@ -57,90 +73,6 @@ export function planChartSourcePromotion({ appVersion, imageDigest, currentAppVe
     reason: 'newer-app-release',
     chartVersion: resolveNextChartVersion(appVersion, currentChartVersion, releasedTags),
   };
-}
-
-function requireAppIdentity(identity, name) {
-  if (!identity || !versionPattern.test(identity.version ?? '') || !digestPattern.test(identity.imageDigest ?? '')
-    || typeof identity.reference !== 'string' || !checksumPattern.test(identity.sha256 ?? '')
-    || !commitPattern.test(identity.sourceCommit ?? '')) fail(`${name} must contain a verified immutable app identity`);
-}
-
-export function preservePendingChartSourcePromotion({ pending, candidate }) {
-  requireAppIdentity(pending, 'pending promotion');
-  requireAppIdentity(candidate, 'candidate promotion');
-  const comparison = compareVersions(parseVersion(pending.version, 'pending app version'), parseVersion(candidate.version, 'candidate app version'));
-  if (comparison > 0) return 'newer-pending-promotion';
-  if (comparison === 0) {
-    for (const field of ['imageDigest', 'reference', 'sha256', 'sourceCommit']) {
-      if (pending[field] !== candidate[field]) fail(`pending promotion conflicts with the verified app ${field}`);
-    }
-    return 'same-pending-promotion';
-  }
-  return null;
-}
-
-export function rollbackChartSourceProposal({ candidate, chartVersion, reason }) {
-  requireAppIdentity(candidate, 'rollback candidate');
-  if (!versionPattern.test(chartVersion ?? '') || typeof reason !== 'string' || reason.trim().length < 8) {
-    fail('rollback proposal requires a verified immutable app identity, chart version, and reason');
-  }
-  return { action: 'rollback-proposal', reason: 'explicit-rollback-proposal', rollbackReason: reason.trim(), candidate, chartVersion };
-}
-
-export function resumeChartSourceRollback({ state, candidate, chartVersion }) {
-  if (state?.mode !== 'rollback') fail('resume requires a pending rollback proposal');
-  requireAppIdentity(candidate, 'resume candidate');
-  if (!versionPattern.test(chartVersion ?? '')) fail('resume requires a canonical chart version');
-  return { action: 'resume', reason: 'explicit-resume-after-rollback', candidate, chartVersion };
-}
-
-export function selectPendingChartSourceProposalState({ state, pullRequests, branchSha, baseSha }) {
-  if (!state || state.schema_version !== 1 || state.kind !== stateKind || !['automatic', 'rollback'].includes(state.mode)
-    || !Array.isArray(pullRequests) || !versionPattern.test(state.chartVersion ?? '')) return null;
-  try { requireAppIdentity(state.app, 'pending proposal'); } catch { return null; }
-  const matches = pullRequests.filter((proposal) => proposal?.state === 'OPEN' && proposal.isCrossRepository === false
-    && proposal.headRefName === 'automation/pacman-chart-source' && proposal.headRefOid === branchSha
-    && proposal.baseRefName === 'main' && proposal.baseRefOid === baseSha);
-  return matches.length === 1 ? state : null;
-}
-
-export function writeChartSourcePromotionState(plan) {
-  if (!plan || !['promotion', 'rollback-proposal', 'resume'].includes(plan.action)) fail('promotion state requires an actionable plan');
-  return {
-    schema_version: 1,
-    kind: stateKind,
-    mode: plan.action === 'rollback-proposal' ? 'rollback' : 'automatic',
-    app: plan.candidate,
-    chartVersion: plan.chartVersion,
-    ...(plan.rollbackReason ? { rollback: { targetReference: plan.candidate.reference, targetSha256: plan.candidate.sha256, reason: plan.rollbackReason } } : {}),
-  };
-}
-
-export function planChartSourceProposal({ mode = 'reconcile', candidate, current, releasedTags = [], pending, state, rollbackReason = '' }) {
-  requireAppIdentity(candidate, 'candidate promotion');
-  if (!['reconcile', 'rollback', 'resume'].includes(mode)) fail('unsupported promotion mode');
-  if (mode === 'resume' && state?.mode !== 'rollback') fail('resume requires a pending rollback proposal');
-  if (mode === 'resume' && compareVersions(parseVersion(candidate.version, 'resume app version'), parseVersion(current.appVersion, 'current app version')) < 0) {
-    return { action: 'noop', reason: 'resume-target-is-older-than-current' };
-  }
-  if (state?.mode === 'rollback' && mode === 'reconcile') return { action: 'noop', reason: 'rollback-state-requires-explicit-resume' };
-  if (mode === 'reconcile' && pending) {
-    const decision = preservePendingChartSourcePromotion({ pending: pending.app, candidate });
-    if (decision) return { action: 'noop', reason: decision };
-  }
-  const floor = pending && compareVersions(parseVersion(pending.chartVersion, 'pending chart version'), parseVersion(current.chartVersion, 'current chart version')) > 0
-    ? pending.chartVersion : current.chartVersion;
-  if (mode === 'rollback') {
-    if (compareVersions(parseVersion(candidate.version, 'rollback app version'), parseVersion(current.appVersion, 'current app version')) >= 0) fail('rollback target must be older than the current app version');
-    return rollbackChartSourceProposal({ candidate, chartVersion: resolveNextChartVersion(candidate.version, floor, releasedTags), reason: rollbackReason });
-  }
-  const promotion = planChartSourcePromotion({ appVersion: candidate.version, imageDigest: candidate.imageDigest,
-    currentAppVersion: current.appVersion, currentImageDigest: current.imageDigest, currentChartVersion: floor, releasedTags });
-  if (promotion.promotion === 'noop') {
-    if (mode === 'resume' && state?.mode === 'rollback') return resumeChartSourceRollback({ state, candidate, chartVersion: current.chartVersion });
-    return { action: 'noop', reason: promotion.reason };
-  }
-  return { action: 'promotion', reason: promotion.reason, candidate, chartVersion: promotion.chartVersion };
 }
 
 function replaceOne(text, expression, value, name) {
@@ -216,27 +148,18 @@ async function main() {
     return;
   }
   if (command === 'plan') {
-    const plan = planChartSourceProposal({
+    const plan = planChartSourcePromotion({
       mode: process.env.PROMOTION_MODE || 'reconcile',
-      candidate: { version: process.env.APP_VERSION, imageDigest: process.env.IMAGE_DIGEST, reference: process.env.APP_RECORD_REFERENCE, sha256: process.env.APP_RECORD_SHA256, sourceCommit: process.env.SOURCE_COMMIT },
-      current: { appVersion: process.env.CURRENT_APP_VERSION, imageDigest: process.env.CURRENT_IMAGE_DIGEST, chartVersion: process.env.CURRENT_CHART_VERSION },
-      releasedTags: process.env.RELEASED_CHART_TAGS?.split(',').filter(Boolean) ?? [],
-      pending: process.env.PENDING_STATE ? JSON.parse(process.env.PENDING_STATE) : undefined,
-      state: process.env.CURRENT_STATE ? JSON.parse(process.env.CURRENT_STATE) : undefined,
-      rollbackReason: process.env.ROLLBACK_REASON,
+      appVersion: process.env.APP_VERSION,
+      imageDigest: process.env.IMAGE_DIGEST,
+      currentAppVersion: process.env.CURRENT_APP_VERSION,
+      currentImageDigest: process.env.CURRENT_IMAGE_DIGEST,
+      currentChartVersion: process.env.CURRENT_CHART_VERSION,
+      releasedTags: process.env.RELEASED_CHART_TAGS?.split(/[\s,]+/).filter(Boolean) ?? [],
     });
-    console.log(`action=${plan.action}`);
+    console.log(`action=${plan.promotion}`);
     console.log(`reason=${plan.reason}`);
     if (plan.chartVersion) console.log(`chart_version=${plan.chartVersion}`);
-    if (plan.action !== 'noop') console.log(`state=${JSON.stringify(writeChartSourcePromotionState(plan))}`);
-    return;
-  }
-  if (command === 'filter-pending') {
-    const state = JSON.parse(readFileSync(chartPath, 'utf8'));
-    const pullRequests = JSON.parse(readFileSync(valuesPath, 'utf8'));
-    const selected = selectPendingChartSourceProposalState({ state, pullRequests,
-      branchSha: process.env.PENDING_BRANCH_SHA, baseSha: process.env.PENDING_BASE_SHA });
-    console.log(JSON.stringify(selected));
     return;
   }
   if (command === 'apply') {
@@ -249,7 +172,7 @@ async function main() {
     });
     return;
   }
-  fail('usage: pacman-chart-source-promotion.mjs read <Chart.yaml> <values.yaml> | plan | filter-pending <state.json> <pull-requests.json> | apply <Chart.yaml> <values.yaml>');
+  fail('usage: pacman-chart-source-promotion.mjs read <Chart.yaml> <values.yaml> | plan | apply <Chart.yaml> <values.yaml>');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

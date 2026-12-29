@@ -35,44 +35,58 @@ export function observeHistogram(name, value, labels = {}) {
   }
 }
 
+const COUNTER_HELP = {
+  pacman_http_requests_total: 'Total HTTP requests',
+  pacman_db_operations_total: 'Total database operations',
+  pacman_upstream_requests_total: 'Total upstream service requests',
+  pacman_demo_faults_total: 'Total demo fault injections',
+  pacman_score_submissions_total: 'Total high-score submissions',
+  pacman_user_stat_updates_total: 'Total user stat updates',
+};
+
+const HISTOGRAM_HELP = {
+  pacman_http_request_duration_ms: 'HTTP server request duration in milliseconds',
+  pacman_upstream_latency_ms: 'Upstream request latency in milliseconds',
+};
+
 export function renderMetrics() {
   const lines = [];
   const role = config.APP_ROLE;
 
-  lines.push('# HELP pacman_http_requests_total Total HTTP requests');
-  lines.push('# TYPE pacman_http_requests_total counter');
-  lines.push('# HELP pacman_db_operations_total Total database operations');
-  lines.push('# TYPE pacman_db_operations_total counter');
-  lines.push('# HELP pacman_upstream_requests_total Total upstream service requests');
-  lines.push('# TYPE pacman_upstream_requests_total counter');
-  lines.push('# HELP pacman_demo_faults_total Total demo fault injections');
-  lines.push('# TYPE pacman_demo_faults_total counter');
-  lines.push('# HELP pacman_score_submissions_total Total high-score submissions');
-  lines.push('# TYPE pacman_score_submissions_total counter');
-  lines.push('# HELP pacman_user_stat_updates_total Total user stat updates');
-  lines.push('# TYPE pacman_user_stat_updates_total counter');
-
+  const countersByName = new Map();
   for (const [key, val] of Object.entries(counters)) {
     const name = key.slice(0, key.indexOf('{'));
     const innerLabels = key.slice(key.indexOf('{') + 1, key.lastIndexOf('}'));
     const withRole = innerLabels ? `role="${role}",${innerLabels}` : `role="${role}"`;
-    lines.push(`${name}{${withRole}} ${val}`);
+    if (!countersByName.has(name)) countersByName.set(name, []);
+    countersByName.get(name).push(`${name}{${withRole}} ${val}`);
   }
 
-  lines.push('# HELP pacman_http_request_duration_ms HTTP server request duration in milliseconds');
-  lines.push('# TYPE pacman_http_request_duration_ms histogram');
-  lines.push('# HELP pacman_upstream_latency_ms Upstream request latency in milliseconds');
-  lines.push('# TYPE pacman_upstream_latency_ms histogram');
+  for (const name of new Set([...Object.keys(COUNTER_HELP), ...countersByName.keys()])) {
+    if (COUNTER_HELP[name]) lines.push(`# HELP ${name} ${COUNTER_HELP[name]}`);
+    lines.push(`# TYPE ${name} counter`);
+    for (const sample of countersByName.get(name) ?? []) lines.push(sample);
+  }
+
+  const histogramsByName = new Map();
   for (const [base, h] of Object.entries(histograms)) {
     const name = base.slice(0, base.indexOf('{'));
     const innerLabels = base.slice(base.indexOf('{') + 1, base.lastIndexOf('}'));
     const withRole = innerLabels ? `role="${role}",${innerLabels}` : `role="${role}"`;
+    if (!histogramsByName.has(name)) histogramsByName.set(name, []);
+    const family = histogramsByName.get(name);
     for (const bucket of h.buckets) {
-      lines.push(`${name}_bucket{${withRole},le="${bucket.le}"} ${bucket.count}`);
+      family.push(`${name}_bucket{${withRole},le="${bucket.le}"} ${bucket.count}`);
     }
-    lines.push(`${name}_bucket{${withRole},le="+Inf"} ${h.count}`);
-    lines.push(`${name}_sum{${withRole}} ${h.sum}`);
-    lines.push(`${name}_count{${withRole}} ${h.count}`);
+    family.push(`${name}_bucket{${withRole},le="+Inf"} ${h.count}`);
+    family.push(`${name}_sum{${withRole}} ${h.sum}`);
+    family.push(`${name}_count{${withRole}} ${h.count}`);
+  }
+
+  for (const name of new Set([...Object.keys(HISTOGRAM_HELP), ...histogramsByName.keys()])) {
+    if (HISTOGRAM_HELP[name]) lines.push(`# HELP ${name} ${HISTOGRAM_HELP[name]}`);
+    lines.push(`# TYPE ${name} histogram`);
+    for (const sample of histogramsByName.get(name) ?? []) lines.push(sample);
   }
 
   lines.push('');

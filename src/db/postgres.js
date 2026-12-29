@@ -4,6 +4,7 @@ import { DatabaseAdapter } from './adapter.js';
 import { logger } from '../logger.js';
 
 const { Pool } = pg;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createPostgresPoolOptions(cfg) {
   return {
@@ -54,15 +55,24 @@ export class PostgresAdapter extends DatabaseAdapter {
     }
   }
 
-  async listTopScores(limit = 10, { includeSimulated = true } = {}) {
+  async countScores({ includeSimulated = true } = {}) {
+    const simulatorFilter = includeSimulated ? '' : "WHERE name IS NULL OR name !~* '^sim[0-9]+$'";
+    const { rows } = await this.pool.query(
+      `SELECT COUNT(*)::int AS total FROM highscores ${simulatorFilter}`,
+    );
+    return rows[0]?.total ?? 0;
+  }
+
+  async listTopScores(limit = 10, { includeSimulated = true, offset = 0 } = {}) {
     const simulatorFilter = includeSimulated ? '' : "WHERE name IS NULL OR name !~* '^sim[0-9]+$'";
     const { rows } = await this.pool.query(
       `SELECT name, cloud, zone, host, score
          FROM highscores
         ${simulatorFilter}
         ORDER BY score DESC
-        LIMIT $1`,
-      [limit],
+        LIMIT $1
+        OFFSET $2`,
+      [limit, offset],
     );
     return rows;
   }
@@ -98,6 +108,11 @@ export class PostgresAdapter extends DatabaseAdapter {
   }
 
   async updateUserStats(id, patch) {
+    if (typeof id !== 'string' || !UUID_RE.test(id)) {
+      const err = new Error('invalid userId format');
+      err.status = 400;
+      throw err;
+    }
     await this.pool.query(
       `INSERT INTO user_stats
          (id, name, cloud, zone, host, score, level, lives, elapsed_time,

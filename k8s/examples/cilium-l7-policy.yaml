@@ -36,11 +36,23 @@ spec:
               - method: POST
                 path: "/highscores"
               - method: GET
-                path: "/internal/score/read"
+                path: "^/internal/score/read(\\?.*)?$"
               - method: POST
                 path: "/internal/score/write"
               - method: GET
                 path: "/metrics"
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: "/healthz"
+              - method: GET
+                path: "/readyz"
 ---
 # Allow pacman-web to reach pacman-user on user session/stats paths only.
 apiVersion: cilium.io/v2
@@ -75,13 +87,25 @@ spec:
               - method: GET
                 path: "/user/stats"
               - method: GET
-                path: "/internal/user/session"
+                path: "^/internal/user/session(\\?.*)?$"
               - method: GET
-                path: "/internal/user/stats"
+                path: "^/internal/user/stats(\\?.*)?$"
               - method: POST
                 path: "/internal/user/stats"
               - method: GET
                 path: "/metrics"
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: "/healthz"
+              - method: GET
+                path: "/readyz"
 ---
 # Allow external ingress to pacman-web on game and observability paths.
 # Deny direct external access to score/user backend Services.
@@ -131,18 +155,26 @@ spec:
               - method: GET
                 path: "/version"
               - method: GET
+                path: "/location/metadata"
+              - method: GET
                 path: "/config"
+              - method: GET
+                path: "/config/schema"
               - method: POST
                 path: "/config"
               - method: GET
-                path: "/highscores/list"
+                path: "/demo/status"
+              - method: POST
+                path: "/demo/incidents.*"
+              - method: GET
+                path: "^/highscores/list(\\?.*)?$"
               - method: POST
                 path: "/highscores"
               - method: GET
-                path: "/user/id"
+                path: "^/user/id(\\?.*)?$"
               - method: POST
                 path: "/user/stats"
               - method: GET
-                path: "/user/stats"
+                path: "^/user/stats(\\?.*)?$"
               - method: GET
                 path: "/metrics"

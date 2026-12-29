@@ -39,14 +39,13 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Confirm authority and exact-SHA chart candidate before source checkout
+      - name: Confirm exact-SHA chart candidate before source checkout
         id: candidate
         env:
           RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
         run: node tools/chart-artifact-source.mjs validate-candidate
 
       - name: Check out only the validated Pac-Man source SHA
-        if: steps.candidate.outputs.active == 'true'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ steps.candidate.outputs.source_commit }}
@@ -54,13 +53,11 @@ jobs:
           persist-credentials: false
 
       - name: Set up Helm
-        if: steps.candidate.outputs.active == 'true'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5
         with:
           version: ${{ env.HELM_VERSION }}
 
       - name: Package, verify, and dispatch the immutable chart artifact
-        if: steps.candidate.outputs.active == 'true'
         env:
           RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
           PACMAN_CHART_SOURCE_ROOT: pacman-source

@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { executeReleasePolicy } from '../tools/release-policy.js';
+import { executeReleasePolicy } from '../tools/release.mjs';
 
 const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
 const release = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
 const allGatesPassed = { lint: 'success', unit: 'success', mongo: 'success', postgres: 'success' };
 const digestA = `sha256:${'a'.repeat(64)}`;
 const digestB = `sha256:${'b'.repeat(64)}`;
-const policyScript = fileURLToPath(new URL('../tools/release-policy.js', import.meta.url));
+const policyScript = fileURLToPath(new URL('../tools/release.mjs', import.meta.url));
 
 function workflowJobs(workflow) {
   const jobsStart = workflow.indexOf('\njobs:\n');
@@ -51,7 +51,7 @@ function assertReleaseWorkflowFailClosed(workflow) {
   assert.ok(policyStep, 'release must call the production release policy');
   assert.match(policyStep, /RELEASE_VALIDATION_RESULT: \$\{\{ needs\.validate\.result \}\}/);
   assert.match(policyStep, /APP_RELEASE_ELIGIBLE: \$\{\{ steps\.version\.outputs\.app_release_eligible \}\}/);
-  assert.match(policyStep, /run: node tools\/release-policy\.js/);
+  assert.match(policyStep, /run: node tools\/release\.mjs policy/);
 
   const imageTagGuard = /- name: Ensure release image version is unused\n([\s\S]*?)(?=\n\s{6}- name:|$)/.exec(releaseJob)?.[1];
   assert.ok(imageTagGuard, 'new version publication must check Docker Hub first');
@@ -59,14 +59,14 @@ function assertReleaseWorkflowFailClosed(workflow) {
   assert.match(imageTagGuard, /VERSION_TAG: \$\{\{ steps\.version\.outputs\.version \}\}/);
   assert.match(imageTagGuard, /DOCKERHUB_USERNAME: \$\{\{ secrets\.DOCKERHUB_USERNAME \}\}/);
   assert.match(imageTagGuard, /DOCKERHUB_TOKEN: \$\{\{ secrets\.DOCKERHUB_TOKEN \}\}/);
-  assert.match(imageTagGuard, /run: node tools\/guard-release-image-version\.js/);
+  assert.match(imageTagGuard, /run: node tools\/release\.mjs guard-image/);
 
   assert.match(releaseJob, /Build and publish multi-architecture image\n\s+id: build\n\s+if: steps\.policy\.outputs\.publish == 'true'/);
   assert.match(releaseJob, /Create GitHub release\n\s+if: steps\.policy\.outputs\.create_release == 'true'/);
   assert.match(releaseJob, /Notify app-owned chart source promoter\n\s+if: steps\.policy\.outputs\.dispatch == 'true' && steps\.image\.outcome == 'success'/);
   assert.match(releaseJob, /Set up Docker Buildx\n\s+if: steps\.policy\.outputs\.verify_image == 'true'/);
   assert.match(releaseJob, /Verify published manifest list\n\s+id: image\n\s+if: steps\.policy\.outputs\.verify_image == 'true'/);
-  assert.match(releaseJob, /node tools\/release-policy\.js verify-digest/);
+  assert.match(releaseJob, /node tools\/release\.mjs verify-digest/);
   assert.match(releaseJob, /Resolve immutable app release record\n\s+id: record\n\s+if: steps\.policy\.outputs\.verify_image == 'true' && steps\.image\.outcome == 'success'/);
   assert.match(releaseJob, /node tools\/release-records\.js verify-app/);
   assert.match(releaseJob, /node tools\/release-records\.js verify-legacy/);
@@ -166,7 +166,7 @@ test('workflow-facing policy outputs match failure, publication, and replay deci
 
     for (const scenario of cases) {
       writeFileSync(outputPath, '');
-      const result = spawnSync(process.execPath, [policyScript], {
+      const result = spawnSync(process.execPath, [policyScript, 'policy'], {
         encoding: 'utf8',
         env: {
           ...process.env,
@@ -340,7 +340,7 @@ test('docs and chart-only changes request no app publication or promotion effect
   assert.deepEqual(events, []);
 });
 
-test('push filters include app build inputs and the future co-located chart path', () => {
+test('push filters include app build inputs including simulator runtime files', () => {
   const push = /\n {2}push:\n([\s\S]*?)(?=\n {2}workflow_dispatch:)/.exec(release)?.[1];
   assert.ok(push, 'release workflow must retain main push triggering');
   assert.match(push, /branches: \[main\]/);
@@ -355,12 +355,13 @@ test('push filters include app build inputs and the future co-located chart path
     "'src/**'",
     "'tools/healthcheck.js'",
     "'tools/demo-exec-probe.js'",
+    "'tools/simulate-users.js'",
+    "'tools/simulator/**'",
     "'demo-fixtures/**'",
-    "'views/**'",
-    "'charts/pacman/**'",
   ]) {
     assert.ok(push.includes(path), `release trigger must include ${path}`);
   }
+  assert.ok(!push.includes("'charts/pacman/**'"), 'chart-only changes should not trigger an app release run');
 
   const manual = /\n {2}workflow_dispatch:\n([\s\S]*?)(?=\n\nconcurrency:)/.exec(release)?.[1];
   assert.ok(manual, 'workflow_dispatch must remain enabled');

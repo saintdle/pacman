@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { classifyReleasePaths } from '../tools/resolve-release-version.js';
+import { classifyReleasePaths } from '../tools/release.mjs';
 
-const resolver = fileURLToPath(new URL('../tools/resolve-release-version.js', import.meta.url));
+const resolver = fileURLToPath(new URL('../tools/release.mjs', import.meta.url));
 
 function git(directory, ...args) {
   return execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
@@ -43,7 +43,7 @@ function commitFile(directory, path, content, message = `change ${path}`) {
 }
 
 function runResolver(directory, { sha, base = '', event = 'push', bump = '' }) {
-  const result = spawnSync(process.execPath, [resolver], {
+  const result = spawnSync(process.execPath, [resolver, 'resolve'], {
     cwd: directory,
     encoding: 'utf8',
     env: {
@@ -77,12 +77,13 @@ test('release path fixtures distinguish docs, tests, runtime, mixed, and future 
     'src/app.js',
     'tools/healthcheck.js',
     'tools/demo-exec-probe.js',
+    'tools/simulate-users.js',
+    'tools/simulator/config.js',
     'demo-fixtures/synthetic-secret.txt',
-    'views/index.pug',
   ]) {
     assert.equal(classifyReleasePaths([path]).appRuntimeChanged, true, `${path} is an app build/runtime input`);
   }
-  for (const path of ['tools/check-container-image-contract.js', 'tools/smoke-container-images.js', 'test/release-version.test.js']) {
+  for (const path of ['tools/smoke-container-images.js', 'test/release-version.test.js']) {
     assert.equal(classifyReleasePaths([path]).appRuntimeChanged, false, `${path} is test-only tooling`);
   }
   assert.deepEqual(classifyReleasePaths(['charts/pacman/Chart.yaml']), {
@@ -103,7 +104,7 @@ test('release path fixtures distinguish docs, tests, runtime, mixed, and future 
     const healthcheck = commitFile(directory, 'tools/healthcheck.js', 'process.exit(0);\n');
     const demoProbe = commitFile(directory, 'tools/demo-exec-probe.js', 'process.exit(0);\n');
     const fixture = commitFile(directory, 'demo-fixtures/synthetic-secret.txt', 'synthetic marker\n');
-    const testToolOnly = commitFile(directory, 'tools/check-container-image-contract.js', 'process.exit(0);\n');
+    const testToolOnly = commitFile(directory, 'tools/smoke-container-images.js', 'process.exit(0);\n');
 
     const docsResult = runResolver(directory, { sha: docsAndTests, base: initialSha });
     const testsResult = runResolver(directory, { sha: testOnly, base: docsAndTests });

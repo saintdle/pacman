@@ -8,17 +8,16 @@ on:
       - "docker/Dockerfile"
       - "src/**"
       - "public/**"
-      - "views/**"
       - "proto/**"
       - "package.json"
       - "package-lock.json"
       - "demo-fixtures/synthetic-secret.txt"
       - "tools/healthcheck.js"
       - "tools/demo-exec-probe.js"
-      - "tools/check-container-image-contract.js"
+      - "tools/simulate-users.js"
+      - "tools/simulator/**"
       - "tools/smoke-container-images.js"
       - "tools/check-kubernetes-image-identity.js"
-      - "test/container-image-contract.test.js"
       - "test/container-image-identity.test.js"
       - ".github/workflows/k8s-examples.yml"
   pull_request:
@@ -27,17 +26,16 @@ on:
       - "docker/Dockerfile"
       - "src/**"
       - "public/**"
-      - "views/**"
       - "proto/**"
       - "package.json"
       - "package-lock.json"
       - "demo-fixtures/synthetic-secret.txt"
       - "tools/healthcheck.js"
       - "tools/demo-exec-probe.js"
-      - "tools/check-container-image-contract.js"
+      - "tools/simulate-users.js"
+      - "tools/simulator/**"
       - "tools/smoke-container-images.js"
       - "tools/check-kubernetes-image-identity.js"
-      - "test/container-image-contract.test.js"
       - "test/container-image-identity.test.js"
       - ".github/workflows/k8s-examples.yml"
   workflow_dispatch:
@@ -161,12 +159,20 @@ jobs:
           printf 'PACMAN_IMAGE_ID=%s\n' "$loaded_image_id" >> "$GITHUB_ENV"
           printf 'Loaded Kind image digest: %s\n' "$loaded_image_id"
 
-      - name: Install kubeconform
+      - name: Install kubeconform (pinned with checksum)
+        env:
+          KUBECONFORM_VERSION: v0.8.0
+          KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz \
-            | tar -xz kubeconform
-          sudo mv kubeconform /usr/local/bin/kubeconform
+          temp_dir=$(mktemp -d)
+          trap 'rm -rf "$temp_dir"' EXIT
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 \
+            -o "$temp_dir/kubeconform-linux-amd64.tar.gz" \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  $temp_dir/kubeconform-linux-amd64.tar.gz" | sha256sum -c --status
+          tar -xzf "$temp_dir/kubeconform-linux-amd64.tar.gz" -C "$temp_dir" kubeconform
+          sudo install -m 0755 "$temp_dir/kubeconform" /usr/local/bin/kubeconform
 
       - name: Install local storage provisioner
         run: |
@@ -267,10 +273,7 @@ jobs:
             -kubernetes-version 1.31.0 \
             k8s/examples/cilium-l7-policy.yaml \
             k8s/examples/prometheus-servicemonitor.yaml \
-            k8s/examples/tetragon-tracingpolicy.yaml \
-            k8s/examples/overlays/cilium/cilium-l7-policy.yaml \
-            k8s/examples/overlays/prometheus/prometheus-servicemonitor.yaml \
-            k8s/examples/overlays/tetragon/tetragon-tracingpolicy.yaml
+            k8s/examples/tetragon-tracingpolicy.yaml
 
       - name: Apply and smoke-test the generic multi-role example
         run: |
