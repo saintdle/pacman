@@ -268,14 +268,116 @@
     <div class="button" id="back">&lt; back</div>
     <div>
         <h1>Info</h1>
-        <p>Current Version: Kubernetes-ready refresh</p>
+        <p>Current Version: <strong id="info-app-version">dev</strong></p>
+        <p class="info-actions">
+            <span class="button" id="components-status">Components Status</span>
+        </p>
         <img src="img/8bit-ctf-bee.png" alt="8-bit eBee">
         <p>Pac-Man is open source, originally written by <a href="http://platzh1rsch.ch">platzh1rsch</a> as <a target="_blank" href="https://github.com/platzhersh/pacman-canvas">platzhersh/pacman-canvas</a>.</p>
         <p>The original Node.js app was later created by <a href="http://ivanfont.com">Ivan Font</a> at <a target="_blank" href="https://github.com/font/pacman">font/pacman</a>.</p>
         <p>This build of the app comes from <a target="_blank" href="https://github.com/saintdle/pacman">saintdle/pacman</a>.</p>
         <p id="kubernetes-usage-info" style="display: none;">Lightweight Kubernetes examples ship in this repo under <code>k8s/examples/</code>. An extended deployment with persistent storage and Cilium demos lives at <a target="_blank" href="https://github.com/saintdle/pacman-for-k8s">saintdle/pacman-for-k8s</a>.</p>
         <p>This version updates the app for modern Node.js, containers, Kubernetes config, score validation, and eBee mode.</p>
-        <p>
+    </div>
+</div>
+
+<!-- Components Status (sub-page of Info) -->
+<div class="content" id="status-content">
+    <div class="button" id="status-back">&lt; back to info</div>
+    <div>
+        <h1>Components Status</h1>
+        <div class="status-toolbar">
+            <span class="button" id="status-refresh">Refresh</span>
+            <label class="status-auto-label">
+                <input type="checkbox" id="status-auto-refresh" checked>
+                Auto-refresh (5s)
+            </label>
+            <span id="status-updated" class="status-meta">Loading…</span>
+        </div>
+        <p id="status-error" class="status-error" style="display: none;"></p>
+
+        <fieldset>
+            <legend>Deployment</legend>
+            <div class="status-overview-grid">
+                <div>
+                    <span class="status-field-label">Overall</span>
+                    <span id="status-overall-badge" class="status-badge status-badge-muted">LOADING</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Version</span>
+                    <span id="status-version">—</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Architecture</span>
+                    <span id="status-arch-mode">—</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Pod / Host</span>
+                    <span id="status-host">—</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Role</span>
+                    <span id="status-role">—</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Uptime</span>
+                    <span id="status-uptime">—</span>
+                </div>
+            </div>
+            <p id="status-arch-description" class="status-hint"></p>
+        </fieldset>
+
+        <fieldset>
+            <legend>Services &amp; Dependencies</legend>
+            <div class="table-scroll">
+                <table id="status-components-table" class="status-table">
+                    <thead>
+                        <tr>
+                            <th>Component</th>
+                            <th>Role / Target</th>
+                            <th>Status</th>
+                            <th>Details</th>
+                            <th>Traffic</th>
+                        </tr>
+                    </thead>
+                    <tbody id="status-components-body">
+                        <tr><td colspan="5">Loading component status…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </fieldset>
+
+        <fieldset>
+            <legend>Latest Metrics</legend>
+            <div id="status-metrics-grid" class="status-metric-grid"></div>
+            <p class="status-hint">Pod metrics since startup (excluding health probes). Full Prometheus output is available at <code>/metrics</code>.</p>
+        </fieldset>
+
+        <fieldset>
+            <legend>Demo &amp; Fault Injection</legend>
+            <div class="status-demo-badges">
+                <span>Demo mode: <span id="status-demo-enabled" class="status-badge status-badge-muted">OFF</span></span>
+                <span id="status-fault-active-badge" class="status-badge status-badge-warn" style="display: none;">FAULT ACTIVE</span>
+                <span id="status-demo-probes" class="status-meta"></span>
+            </div>
+            <p id="status-fault-summary" class="status-hint"></p>
+            <p id="status-fault-bounds" class="status-hint"></p>
+            <div id="status-faults-empty" class="status-hint">No demo faults recorded since startup.</div>
+            <div id="status-faults-table-wrap" class="table-scroll" style="display: none;">
+                <table id="status-faults-table" class="status-table">
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Role</th>
+                            <th>Operation</th>
+                            <th>Delay</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="status-faults-body"></tbody>
+                </table>
+            </div>
+        </fieldset>
     </div>
 </div>
 

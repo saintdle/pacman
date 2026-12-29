@@ -167,7 +167,7 @@ export function locationRouter() {
   router.get('/metadata', async (_req, res, next) => {
     try {
       const { cloud, zone } = await detectCloud();
-      res.json({ cloud, zone, host: os.hostname() });
+      res.json({ cloud, zone, host: process.env.HOSTNAME || os.hostname() });
     } catch (err) {
       next(err);
     }

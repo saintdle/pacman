@@ -1,5 +1,9 @@
 # pacman
 
+<p align="center">
+  <img src="public/img/8bit-ctf-bee.png" alt="8-bit eBee holding a Pac-Man flag" width="220">
+</p>
+
 A Node.js / HTML5 canvas implementation of Pac-Man, originally by
 [platzh1rsch](https://github.com/platzhersh/pacman-canvas) and modified by
 [Ivan Font](https://github.com/font). This fork runs on Node.js 22 and Express
@@ -21,6 +25,16 @@ npm run dev        # in-memory DB, no extra services needed
 
 Open <http://localhost:8080> to play. High scores live for the lifetime of the
 process when `DB_TYPE=memory` (the default).
+
+## Screenshots
+
+| Classic Pac-Man | eBee mode |
+|---|---|
+| ![Classic Pac-Man gameplay](docs/images/gameplay-pacman.png) | ![eBee mode gameplay with flower ghosts and Cilium power pills](docs/images/gameplay-ebee.png) |
+
+| Settings | Info |
+|---|---|
+| ![Settings panel](docs/images/settings.png) | ![Info page](docs/images/info.png) |
 
 ## Releases
 
@@ -125,7 +139,7 @@ See [`.env.example`](.env.example) for the full set of variables.
 |--------|----------------------|---------------------------------------------------------------|
 | GET    | `/healthz`           | Liveness (no DB)                                              |
 | GET    | `/readyz`            | Readiness (DB healthcheck; optional upstream checks)          |
-| GET    | `/readyz/details`    | Readiness plus DB, upstream deps, and config details          |
+| GET    | `/readyz/details`    | Readiness, architecture, DB, upstream deps, metrics, and demo fault state |
 | GET    | `/version`           | Role, version, variant, commit, database, dependency map      |
 | GET    | `/metrics`           | Prometheus text metrics (requests, DB ops, upstream latency)  |
 | GET    | `/config`            | Client-visible config (`maxLevel`, ghost settings, eBee mode, override flags) |
@@ -347,46 +361,22 @@ maze and sprite rules.
 
 ### Kubernetes config examples
 
-Example ConfigMap and patch files live under [`k8s/examples`](k8s/examples):
+Example ConfigMap, deployment, and policy files live under
+[`k8s/examples`](k8s/examples):
 
-- [`configmap.yaml`](k8s/examples/configmap.yaml) sets gameplay defaults
-  (`MAX_LEVEL`, `ALLOW_CLIENT_CONFIG_OVERRIDE`, `GHOSTS_RELEASE_ALL`,
-  `GHOST_DIFFICULTY`), eBee theme flags, variant metadata, and
-  `DEMO_SECURITY_MODE`. It omits `APP_VERSION` so the image build value stays
-  authoritative.
-- [`deployment-env-patch.yaml`](k8s/examples/deployment-env-patch.yaml)
-  wires those values into a Deployment via `envFrom`.
-- [`multi-role-deployment.yaml`](k8s/examples/multi-role-deployment.yaml)
-  deploys `pacman-web`, `pacman-score`, and `pacman-user` as separate
-  Deployments and Services, with the web role forwarding east-west
-  traffic to the score and user backends.
-- [`cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml) applies
-  Cilium L7 `CiliumNetworkPolicy` rules that restrict which HTTP methods
-  and paths each role can reach, including browser static assets and
-  `/internal/*` policy-friendly service paths.
-- [`prometheus-servicemonitor.yaml`](k8s/examples/prometheus-servicemonitor.yaml)
-  creates a Prometheus `ServiceMonitor` to scrape the `/metrics`
-  endpoint on all Pac-Man roles.
-- [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml)
-  adds Tetragon `TracingPolicyNamespaced` resources for file-access and
-  process-exec tracing, triggered by the demo incident probe endpoints.
-- [`kustomization.yaml`](k8s/examples/kustomization.yaml) applies the base
-  ConfigMap and multi-role Deployment without requiring optional CRDs. Apply
-  [`cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml),
-  [`prometheus-servicemonitor.yaml`](k8s/examples/prometheus-servicemonitor.yaml),
-  or [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml)
-  directly with `kubectl apply -f` when those controllers are installed.
-- [`helm-values.yaml`](k8s/examples/helm-values.yaml) preserves a historical
-  demo-values example for chart `0.7.17` and app image `0.7.16`. See
-  [`k8s/examples/README.md`](k8s/examples/README.md) for the verified
-  `0.7.20`/`0.7.17` reference install and Secret setup.
-- [`values-openshift.yaml`](k8s/examples/values-openshift.yaml) documents the
-  OpenShift override values for the chart (`openShift.enabled` and
-  `openShift.sccRoleBinding.create`). The complete values schema is in
-  [`charts/pacman/values.yaml`](charts/pacman/values.yaml) and
-  [`charts/pacman/README.md`](charts/pacman/README.md).
-- [`ebee-mode-rollout-patch.yaml`](k8s/examples/ebee-mode-rollout-patch.yaml)
-  flips eBee mode on and bumps a pod-template annotation to force a rollout.
+| File | Purpose |
+|---|---|
+| [`configmap.yaml`](k8s/examples/configmap.yaml) | Sets gameplay defaults (`MAX_LEVEL`, `ALLOW_CLIENT_CONFIG_OVERRIDE`, `GHOSTS_RELEASE_ALL`, `GHOST_DIFFICULTY`), eBee theme flags, variant metadata, and `DEMO_SECURITY_MODE`. Omits `APP_VERSION` so the image build value stays authoritative. |
+| [`deployment-env-patch.yaml`](k8s/examples/deployment-env-patch.yaml) | Wires ConfigMap values into a Deployment through `envFrom`. |
+| [`multi-role-deployment.yaml`](k8s/examples/multi-role-deployment.yaml) | Deploys `pacman-web`, `pacman-score`, and `pacman-user` as separate Deployments and Services, with the web role forwarding east-west traffic to the score and user backends. |
+| [`postgres-example.yaml`](k8s/examples/postgres-example.yaml) | Deploys Pac-Man with PostgreSQL, including a migration `Job`, `Secret`, `PersistentVolumeClaim`, and Postgres `Service`. |
+| [`cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml) | Applies Cilium L7 `CiliumNetworkPolicy` rules restricting which HTTP methods and paths each role can reach, including browser static assets, `/readyz/details`, and `/internal/*` paths. |
+| [`prometheus-servicemonitor.yaml`](k8s/examples/prometheus-servicemonitor.yaml) | Creates a Prometheus `ServiceMonitor` to scrape `/metrics` on all Pac-Man roles. |
+| [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml) | Adds Tetragon `TracingPolicyNamespaced` resources for file-access and process-exec tracing triggered by the demo incident probe endpoints. |
+| [`kustomization.yaml`](k8s/examples/kustomization.yaml) | Applies the base ConfigMap and multi-role Deployment without optional CRDs. When those controllers exist in the cluster, apply [`cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml), [`prometheus-servicemonitor.yaml`](k8s/examples/prometheus-servicemonitor.yaml), or [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml) directly with `kubectl apply -f`. |
+| [`helm-values.yaml`](k8s/examples/helm-values.yaml) | Preserves a historical demo-values example for chart `0.7.17` and app image `0.7.16`. See [`k8s/examples/README.md`](k8s/examples/README.md) for the verified `0.7.20`/`0.7.17` reference install and Secret setup. |
+| [`values-openshift.yaml`](k8s/examples/values-openshift.yaml) | Documents OpenShift override values for the chart (`openShift.enabled` and `openShift.sccRoleBinding.create`). The full schema lives in [`charts/pacman/values.yaml`](charts/pacman/values.yaml) and [`charts/pacman/README.md`](charts/pacman/README.md). |
+| [`ebee-mode-rollout-patch.yaml`](k8s/examples/ebee-mode-rollout-patch.yaml) | Flips eBee mode on and bumps a pod-template annotation to trigger a rollout. |
 
 ### Cilium demo runtime hooks
 
@@ -443,6 +433,44 @@ security probes use only the fixed synthetic file
 `/app/tools/demo-exec-probe.js`; callers cannot provide arbitrary paths,
 commands, or URLs. Demo controls return `403` without authorization, and
 gameplay is unaffected when controls are disabled.
+
+### Info and components status
+
+The in-game **Info** page displays the deployed `APP_VERSION` under
+**Current Version** and links to a **Components Status** sub-page backed by
+`GET /readyz/details`.
+
+**Components Status** supports manual refresh and a 5-second auto-refresh
+toggle. It adapts its service breakdown to the running topology:
+
+| Architecture | Description |
+|---|---|
+| `all-in-one` | A single service handles the browser UI, score API, user API, and database (`memory`, `mongo`, or `postgres`). |
+| `split-role` | The `web` role forwards both score and user API traffic to separate backend Services. |
+| `partial-split` | The `web` role forwards one backend (`score` or `user`) and serves the other locally. |
+| `role-service` | A standalone `score` or `user` backend instance handles its own API routes. |
+
+The sub-page reports four live panels from the responding pod:
+
+- **Deployment**: readiness state, deployed version, detected architecture,
+  pod or host name, role, and uptime.
+- **Services & Dependencies**: probe status, latency, and traffic totals for
+  the web frontend, configured upstream backends, and local database adapter.
+- **Latest Metrics**: pod HTTP response totals (`2xx`, `3xx`, `4xx`, and `5xx`,
+  excluding health probes) alongside gameplay traffic and upstream call counts,
+  including `403` L7 blocks and `5xx` errors. Full Prometheus output remains
+  available at `/metrics`.
+- **Demo & Fault Injection**: demo mode and probe flags, fault header bounds
+  (`x-demo-fault-delay-ms` accepts `0` to `10,000` ms, and
+  `x-demo-fault-status` accepts `500` to `599`), and the 10 most recent
+  observed faults (HTTP `5xx` and delay-only). The payload omits `DEMO_TOKEN`
+  and `DEMO_TOKEN_HEADER`.
+
+In [`k8s/examples/cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml),
+the `web` ingress policy allows `GET /readyz/details` so the sub-page loads
+under L7 enforcement.
+
+![Components Status page](docs/images/components-status.png)
 
 ### Synthetic user simulator
 

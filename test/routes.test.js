@@ -701,3 +701,23 @@ test('POST /config rejects invalid ghost release or difficulty values', async ()
     .send({ ghostDifficulty: 'nightmare' });
   assert.equal(badDifficulty.status, 400);
 });
+
+test('GET /readyz/details returns architecture, metrics summary, and demo fault metadata without exposing secrets', async () => {
+  await request(app).get('/highscores/list');
+  const res = await request(app).get('/readyz/details');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.status, 'ready');
+  assert.equal(res.body.version, 'dev');
+  assert.equal(typeof res.body.host, 'string');
+  assert.ok(res.body.host.length > 0);
+  assert.equal(typeof res.body.uptimeSeconds, 'number');
+  assert.equal(res.body.architecture.mode, 'all-in-one');
+  assert.ok(res.body.metrics.http.total >= 1);
+  assert.ok(res.body.metrics.gameplay.scoreReads >= 1);
+  assert.deepEqual(res.body.demo.faultBounds.delayMs, { min: 0, max: 10000 });
+  assert.deepEqual(res.body.demo.faultBounds.status, { min: 500, max: 599 });
+  assert.equal('token' in res.body.demo, false);
+  assert.equal('tokenHeader' in res.body.demo, false);
+  assert.equal('DEMO_TOKEN' in res.body.demo, false);
+});
+

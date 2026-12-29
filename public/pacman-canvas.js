@@ -416,6 +416,7 @@ function geronimo() {
                 applyEbeeMode();
                 applyMaxLevel();
                 applyGhostConfig();
+                renderInfoPage();
                 if ($('#settings-content').is(':visible')) {
                     renderSettingsForm();
                 }
@@ -424,6 +425,352 @@ function geronimo() {
                 console.warn('failed to fetch /config, using fallback maxLevel', err);
             }
         });
+    }
+
+    function formatAppVersion(version, variant, commit) {
+        var text = version || 'dev';
+        if (variant && variant !== 'stable') {
+            text += ' (' + variant + ')';
+        }
+        if (commit && commit !== 'unknown') {
+            text += ' [' + String(commit).slice(0, 7) + ']';
+        }
+        return text;
+    }
+
+    function renderInfoPage() {
+        $('#info-app-version').text(formatAppVersion(game.appVersion, game.appVariant));
+    }
+
+    var statusRefreshTimer = null;
+    var statusFetchInFlight = false;
+
+    function stopStatusRefresh() {
+        if (statusRefreshTimer) {
+            clearInterval(statusRefreshTimer);
+            statusRefreshTimer = null;
+        }
+    }
+
+    function syncStatusAutoRefresh() {
+        stopStatusRefresh();
+        if ($('#status-content').is(':visible') && $('#status-auto-refresh').is(':checked')) {
+            statusRefreshTimer = setInterval(fetchComponentsStatus, 5000);
+        }
+    }
+
+    function formatUptime(seconds) {
+        if (typeof seconds !== 'number' || !isFinite(seconds) || seconds < 0) return '—';
+        var s = Math.floor(seconds);
+        var d = Math.floor(s / 86400);
+        var h = Math.floor((s % 86400) / 3600);
+        var m = Math.floor((s % 3600) / 60);
+        var rem = s % 60;
+        if (d > 0) return d + 'd ' + h + 'h ' + m + 'm';
+        if (h > 0) return h + 'h ' + m + 'm';
+        if (m > 0) return m + 'm ' + rem + 's';
+        return rem + 's';
+    }
+
+    function formatArchitectureMode(mode) {
+        var labels = {
+            'all-in-one': 'All-in-one',
+            'split-role': 'Split-role',
+            'partial-split': 'Partial split',
+            'role-service': 'Role service'
+        };
+        return labels[mode] || mode || 'Unknown';
+    }
+
+    function formatShortTime(iso) {
+        if (!iso) return '—';
+        var dt = new Date(iso);
+        if (isNaN(dt.getTime())) return String(iso);
+        return dt.toLocaleTimeString();
+    }
+
+    function setBadge($el, text, variant) {
+        $el.text(text)
+            .removeClass('status-badge-ok status-badge-bad status-badge-warn status-badge-muted')
+            .addClass('status-badge-' + variant);
+    }
+
+    function makeBadgeNode(text, variant) {
+        var span = document.createElement('span');
+        span.className = 'status-badge status-badge-' + variant;
+        span.textContent = text;
+        return span;
+    }
+
+    function makeTextCell(text) {
+        var td = document.createElement('td');
+        td.textContent = text;
+        return td;
+    }
+
+    function formatUpstreamTraffic(stats) {
+        if (!stats || !stats.requests) return 'No API calls yet';
+        var parts = [stats.requests + ' req'];
+        if (stats.status403) parts.push(stats.status403 + ' blocked (403)');
+        if (stats.status5xx) parts.push(stats.status5xx + ' 5xx');
+        if (stats.errors) parts.push(stats.errors + ' err');
+        if (stats.avgLatencyMs !== null && stats.avgLatencyMs !== undefined) {
+            parts.push('avg ' + stats.avgLatencyMs + ' ms');
+        }
+        return parts.join(' · ');
+    }
+
+    function renderComponentsStatus(data) {
+        var ready = data.status === 'ready';
+        setBadge($('#status-overall-badge'), ready ? 'READY' : 'DEGRADED', ready ? 'ok' : 'bad');
+
+        if (data.version) game.appVersion = data.version;
+        if (data.variant) game.appVariant = data.variant;
+        renderInfoPage();
+
+        $('#status-version').text(formatAppVersion(data.version, data.variant, data.commit));
+        $('#status-arch-mode').text(formatArchitectureMode(data.architecture && data.architecture.mode));
+        $('#status-arch-description').text((data.architecture && data.architecture.description) || '');
+        $('#status-host').text(data.host || '—');
+        $('#status-role').text(data.role || '—');
+        $('#status-uptime').text(formatUptime(data.uptimeSeconds));
+
+        var metrics = data.metrics || {};
+        var http = metrics.http || { total: 0, status2xx: 0, status3xx: 0, status4xx: 0, status5xx: 0, avgDurationMs: null };
+        var gameplay = metrics.gameplay || {
+            scoreReads: 0, scoreWrites: 0, userSessions: 0, userStatReads: 0, userStatWrites: 0, dbOperations: 0
+        };
+        var upstreamMetrics = metrics.upstreams || {};
+        var upstreams = data.upstreams || {};
+        var upstreamEntries = Object.keys(upstreams);
+        var fullSplit = data.architecture && data.architecture.mode === 'split-role';
+
+        var tbody = document.getElementById('status-components-body');
+        tbody.textContent = '';
+
+        function appendComponentRow(name, target, badgeText, badgeVariant, details, traffic) {
+            var tr = document.createElement('tr');
+            tr.appendChild(makeTextCell(name));
+            tr.appendChild(makeTextCell(target));
+            var statusTd = document.createElement('td');
+            statusTd.appendChild(makeBadgeNode(badgeText, badgeVariant));
+            tr.appendChild(statusTd);
+            tr.appendChild(makeTextCell(details));
+            tr.appendChild(makeTextCell(traffic));
+            tbody.appendChild(tr);
+        }
+
+        var roleName = data.role === 'web'
+            ? 'Web frontend'
+            : ((data.role || 'App') + ' service');
+        var selfTraffic = http.total + ' req'
+            + (http.status5xx ? ' · ' + http.status5xx + ' 5xx' : '')
+            + (http.avgDurationMs !== null ? ' · avg ' + http.avgDurationMs + ' ms' : '');
+        appendComponentRow(
+            roleName,
+            (data.role || 'web') + ' @ ' + (data.host || 'local'),
+            'Healthy',
+            'ok',
+            'v' + (data.version || 'dev') + ' · up ' + formatUptime(data.uptimeSeconds),
+            selfTraffic
+        );
+
+        upstreamEntries.forEach(function (name) {
+            var u = upstreams[name] || {};
+            var label = name.charAt(0).toUpperCase() + name.slice(1) + ' service';
+            var badgeText = u.healthy ? 'Healthy' : (u.status === 'unreachable' ? 'Unreachable' : 'Unhealthy');
+            var details = u.status === 'unreachable'
+                ? 'unreachable · ' + u.latencyMs + ' ms'
+                : 'HTTP ' + u.status + ' · ' + u.latencyMs + ' ms';
+            var trafficStats = upstreamMetrics[u.target];
+            appendComponentRow(
+                label,
+                u.target || u.url || name,
+                badgeText,
+                u.healthy ? 'ok' : 'bad',
+                details,
+                formatUpstreamTraffic(trafficStats)
+            );
+        });
+
+        var db = data.database || { type: 'unknown', healthy: false };
+        if (fullSplit && db.type === 'memory') {
+            appendComponentRow(
+                'Local store',
+                'memory (delegated)',
+                db.healthy ? 'Healthy' : 'Unhealthy',
+                db.healthy ? 'ok' : 'bad',
+                'Persistence owned by backend services',
+                '—'
+            );
+        } else {
+            appendComponentRow(
+                'Database',
+                db.type || 'unknown',
+                db.healthy ? 'Healthy' : 'Unhealthy',
+                db.healthy ? 'ok' : 'bad',
+                fullSplit ? 'Local fallback store' : 'Primary persistence adapter',
+                gameplay.dbOperations + ' ops'
+            );
+        }
+
+        // Latest metrics cards
+        var metricsGrid = document.getElementById('status-metrics-grid');
+        metricsGrid.textContent = '';
+
+        function appendMetricCard(title, value, sub) {
+            var card = document.createElement('div');
+            card.className = 'status-metric-card';
+            var titleEl = document.createElement('div');
+            titleEl.className = 'status-metric-title';
+            titleEl.textContent = title;
+            var valueEl = document.createElement('div');
+            valueEl.className = 'status-metric-value';
+            valueEl.textContent = value;
+            var subEl = document.createElement('div');
+            subEl.className = 'status-metric-sub';
+            subEl.textContent = sub;
+            card.appendChild(titleEl);
+            card.appendChild(valueEl);
+            card.appendChild(subEl);
+            metricsGrid.appendChild(card);
+        }
+
+        var httpParts = [http.status2xx + ' 2xx'];
+        if (http.status3xx) httpParts.push(http.status3xx + ' 3xx');
+        httpParts.push(http.status4xx + ' 4xx', http.status5xx + ' 5xx');
+        if (http.avgDurationMs !== null) httpParts.push('avg ' + http.avgDurationMs + ' ms');
+        appendMetricCard(
+            'App HTTP Requests',
+            String(http.total),
+            httpParts.join(' · ')
+        );
+        appendMetricCard(
+            'Score API Traffic',
+            String(gameplay.scoreReads + gameplay.scoreWrites),
+            gameplay.scoreReads + ' reads · ' + gameplay.scoreWrites + ' writes'
+        );
+        appendMetricCard(
+            'User & Stats Traffic',
+            String(gameplay.userSessions + gameplay.userStatReads + gameplay.userStatWrites),
+            gameplay.userSessions + ' sessions · ' + gameplay.userStatReads + ' reads · ' + gameplay.userStatWrites + ' updates'
+        );
+
+        if (upstreamEntries.length > 0) {
+            var upTotal = 0;
+            var up403 = 0;
+            var up5xx = 0;
+            var upErr = 0;
+            Object.keys(upstreamMetrics).forEach(function (target) {
+                var s = upstreamMetrics[target];
+                upTotal += s.requests || 0;
+                up403 += s.status403 || 0;
+                up5xx += s.status5xx || 0;
+                upErr += s.errors || 0;
+            });
+            appendMetricCard(
+                'Upstream Calls',
+                String(upTotal),
+                up403 + ' blocked (403) · ' + up5xx + ' 5xx · ' + upErr + ' net err'
+            );
+        } else {
+            appendMetricCard(
+                'Database Ops',
+                String(gameplay.dbOperations),
+                'Adapter: ' + (db.type || 'unknown')
+            );
+        }
+
+        // Demo & fault injection section
+        var demo = data.demo || {};
+        var faults = demo.faults || { total: 0, statusFaults: 0, delayFaults: 0, lastFaultAt: null, recent: [] };
+        var bounds = demo.faultBounds || {
+            delayMs: { min: 0, max: 10000 },
+            status: { min: 500, max: 599 },
+            roles: ['web', 'score', 'user'],
+            operations: ['scoreRead', 'scoreWrite', 'userRead', 'userWrite', 'pageView']
+        };
+
+        setBadge($('#status-demo-enabled'), demo.enabled ? 'ENABLED' : 'DISABLED', demo.enabled ? 'warn' : 'muted');
+        $('#status-demo-probes').text(
+            'File probe: ' + (demo.fileProbeEnabled ? 'on' : 'off')
+            + ' · Exec probe: ' + (demo.execProbeEnabled ? 'on' : 'off')
+        );
+
+        var isRecentFault = false;
+        if (faults.lastFaultAt) {
+            var lastTs = new Date(faults.lastFaultAt).getTime();
+            isRecentFault = !isNaN(lastTs) && (Date.now() - lastTs) <= 60000;
+        }
+        $('#status-fault-active-badge').toggle(isRecentFault);
+
+        $('#status-fault-summary').text(
+            'Injected faults observed: ' + faults.total
+            + ' (' + faults.statusFaults + ' HTTP 5xx, ' + faults.delayFaults + ' delay)'
+            + (faults.lastFaultAt ? ' · Last fault: ' + formatShortTime(faults.lastFaultAt) : '')
+        );
+        $('#status-fault-bounds').text(
+            'Fault headers: optional x-demo-fault-delay-ms is bounded from '
+            + bounds.delayMs.min + ' to ' + bounds.delayMs.max.toLocaleString() + ' ms; '
+            + 'x-demo-fault-status accepts values from '
+            + bounds.status.min + ' to ' + bounds.status.max + '. '
+            + 'Roles: ' + bounds.roles.join(', ')
+            + ' · Operations: ' + bounds.operations.join(', ') + '.'
+        );
+
+        var recent = Array.isArray(faults.recent) ? faults.recent : [];
+        var faultsBody = document.getElementById('status-faults-body');
+        faultsBody.textContent = '';
+        if (recent.length > 0) {
+            recent.forEach(function (ev) {
+                var tr = document.createElement('tr');
+                tr.appendChild(makeTextCell(formatShortTime(ev.at)));
+                tr.appendChild(makeTextCell(ev.role || '—'));
+                tr.appendChild(makeTextCell(ev.operation || '—'));
+                tr.appendChild(makeTextCell(ev.delayMs > 0 ? ev.delayMs + ' ms' : '0 ms'));
+                var statusTd = document.createElement('td');
+                if (ev.status) {
+                    statusTd.appendChild(makeBadgeNode('HTTP ' + ev.status, 'bad'));
+                } else {
+                    statusTd.appendChild(makeBadgeNode('Delay only', 'warn'));
+                }
+                tr.appendChild(statusTd);
+                faultsBody.appendChild(tr);
+            });
+            $('#status-faults-empty').hide();
+            $('#status-faults-table-wrap').show();
+        } else {
+            $('#status-faults-table-wrap').hide();
+            $('#status-faults-empty').show();
+        }
+
+        $('#status-error').hide().text('');
+        $('#status-updated').text('Updated ' + new Date().toLocaleTimeString());
+    }
+
+    function fetchComponentsStatus() {
+        if (statusFetchInFlight) return;
+        statusFetchInFlight = true;
+        $('#status-updated').text('Refreshing…');
+
+        fetch('readyz/details', { cache: 'no-store' })
+            .then(function (res) {
+                return res.json().catch(function () {
+                    throw new Error('HTTP ' + res.status + ' (invalid JSON)');
+                });
+            })
+            .then(function (data) {
+                renderComponentsStatus(data);
+            })
+            .catch(function (err) {
+                $('#status-error')
+                    .text('Could not load /readyz/details: ' + (err && err.message ? err.message : 'request failed'))
+                    .show();
+                $('#status-updated').text('Last attempt failed at ' + new Date().toLocaleTimeString());
+            })
+            .finally(function () {
+                statusFetchInFlight = false;
+            });
     }
 
     // Populate the Settings form with current values when the panel is shown.
@@ -914,6 +1261,9 @@ function geronimo() {
         };
 
         this.showContent = function (id) {
+            if (id !== 'status-content') {
+                stopStatusRefresh();
+            }
             $('.content').hide();
             $('#'+id).show();
         };
@@ -2099,7 +2449,23 @@ function checkAppCache() {
             $('#settings-status').text('Reset to server default.');
         });
         $(document).on('click','.button#info',function(event) {
+            renderInfoPage();
             game.showContent('info-content');
+        });
+        $(document).on('click','.button#components-status',function(event) {
+            game.showContent('status-content');
+            fetchComponentsStatus();
+            syncStatusAutoRefresh();
+        });
+        $(document).on('click','.button#status-back',function(event) {
+            renderInfoPage();
+            game.showContent('info-content');
+        });
+        $(document).on('click','.button#status-refresh',function(event) {
+            fetchComponentsStatus();
+        });
+        $(document).on('change','#status-auto-refresh',function(event) {
+            syncStatusAutoRefresh();
         });
         // back button
         $(document).on('click','.button#back',function(event) {

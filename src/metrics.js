@@ -15,13 +15,16 @@ function labelString(labels) {
 
 export function incCounter(name, labels = {}) {
   const key = `${name}{${labelString(labels)}}`;
-  counters[key] = (counters[key] || 0) + 1;
+  if (!counters[key]) counters[key] = { name, labels: { ...labels }, value: 0 };
+  counters[key].value += 1;
 }
 
 export function observeHistogram(name, value, labels = {}) {
   const base = `${name}{${labelString(labels)}}`;
   if (!histograms[base]) {
     histograms[base] = {
+      name,
+      labels: { ...labels },
       sum: 0,
       count: 0,
       buckets: histogramBuckets.map((le) => ({ le, count: 0 })),
@@ -33,6 +36,103 @@ export function observeHistogram(name, value, labels = {}) {
   for (const bucket of h.buckets) {
     if (value <= bucket.le) bucket.count += 1;
   }
+}
+
+export function getMetricsSummary() {
+  const http = { total: 0, status2xx: 0, status3xx: 0, status4xx: 0, status5xx: 0, avgDurationMs: null };
+  const gameplay = {
+    scoreReads: 0,
+    scoreWrites: 0,
+    userSessions: 0,
+    userStatReads: 0,
+    userStatWrites: 0,
+    dbOperations: 0,
+  };
+  const upstreams = {};
+
+  const ensureUpstream = (target) => {
+    if (!upstreams[target]) {
+      upstreams[target] = {
+        requests: 0,
+        status2xx: 0,
+        status403: 0,
+        status4xx: 0,
+        status5xx: 0,
+        errors: 0,
+        avgLatencyMs: null,
+      };
+    }
+    return upstreams[target];
+  };
+
+  for (const entry of Object.values(counters)) {
+    const { name, labels, value } = entry;
+    if (name === 'pacman_http_requests_total') {
+      if (labels.route === 'health') continue;
+      http.total += value;
+      const code = Number.parseInt(labels.status, 10);
+      if (code >= 200 && code < 300) http.status2xx += value;
+      else if (code >= 300 && code < 400) http.status3xx += value;
+      else if (code >= 400 && code < 500) http.status4xx += value;
+      else if (code >= 500 && code < 600) http.status5xx += value;
+
+      if (labels.method === 'GET' && (labels.route === '/highscores/list' || labels.route === '/internal/score/read')) {
+        gameplay.scoreReads += value;
+      } else if (labels.method === 'POST' && (labels.route === '/highscores' || labels.route === '/internal/score/write')) {
+        gameplay.scoreWrites += value;
+      } else if (labels.method === 'GET' && (labels.route === '/user/id' || labels.route === '/internal/user/session')) {
+        gameplay.userSessions += value;
+      } else if (labels.method === 'GET' && (labels.route === '/user/stats' || labels.route === '/internal/user/stats')) {
+        gameplay.userStatReads += value;
+      } else if (labels.method === 'POST' && (labels.route === '/user/stats' || labels.route === '/internal/user/stats')) {
+        gameplay.userStatWrites += value;
+      }
+    } else if (name === 'pacman_db_operations_total') {
+      gameplay.dbOperations += value;
+    } else if (name === 'pacman_upstream_requests_total') {
+      const target = labels.target || 'unknown';
+      const bucket = ensureUpstream(target);
+      bucket.requests += value;
+      if (labels.status === 'error') {
+        bucket.errors += value;
+      } else {
+        const code = Number.parseInt(labels.status, 10);
+        if (code >= 200 && code < 300) bucket.status2xx += value;
+        else if (code >= 400 && code < 500) {
+          bucket.status4xx += value;
+          if (code === 403) bucket.status403 += value;
+        } else if (code >= 500 && code < 600) bucket.status5xx += value;
+      }
+    }
+  }
+
+  let httpDurationSum = 0;
+  let httpDurationCount = 0;
+  const upstreamLatency = {};
+
+  for (const h of Object.values(histograms)) {
+    if (h.name === 'pacman_http_request_duration_ms') {
+      if (h.labels.route === 'health') continue;
+      httpDurationSum += h.sum;
+      httpDurationCount += h.count;
+    } else if (h.name === 'pacman_upstream_latency_ms') {
+      const target = h.labels.target || 'unknown';
+      if (!upstreamLatency[target]) upstreamLatency[target] = { sum: 0, count: 0 };
+      upstreamLatency[target].sum += h.sum;
+      upstreamLatency[target].count += h.count;
+    }
+  }
+
+  if (httpDurationCount > 0) {
+    http.avgDurationMs = Math.round((httpDurationSum / httpDurationCount) * 10) / 10;
+  }
+  for (const [target, stats] of Object.entries(upstreamLatency)) {
+    if (stats.count > 0) {
+      ensureUpstream(target).avgLatencyMs = Math.round((stats.sum / stats.count) * 10) / 10;
+    }
+  }
+
+  return { http, gameplay, upstreams };
 }
 
 const COUNTER_HELP = {
@@ -54,12 +154,12 @@ export function renderMetrics() {
   const role = config.APP_ROLE;
 
   const countersByName = new Map();
-  for (const [key, val] of Object.entries(counters)) {
-    const name = key.slice(0, key.indexOf('{'));
+  for (const [key, entry] of Object.entries(counters)) {
+    const name = entry.name;
     const innerLabels = key.slice(key.indexOf('{') + 1, key.lastIndexOf('}'));
     const withRole = innerLabels ? `role="${role}",${innerLabels}` : `role="${role}"`;
     if (!countersByName.has(name)) countersByName.set(name, []);
-    countersByName.get(name).push(`${name}{${withRole}} ${val}`);
+    countersByName.get(name).push(`${name}{${withRole}} ${entry.value}`);
   }
 
   for (const name of new Set([...Object.keys(COUNTER_HELP), ...countersByName.keys()])) {

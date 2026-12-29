@@ -153,6 +153,8 @@ spec:
               - method: GET
                 path: "/readyz"
               - method: GET
+                path: "/readyz/details"
+              - method: GET
                 path: "/version"
               - method: GET
                 path: "/location/metadata"
