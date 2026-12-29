@@ -360,11 +360,11 @@ function geronimo() {
             .attr('src', 'img/instructions/instructions_' + theme + 'powerpill.svg')
             .attr('alt', 'Powerpill effect on ' + playerName + ' and the ghosts');
         if (game.ebeeMode) {
-            $('#powerpill-instructions').text('In every level there are 4 Cilium power pills, shown with the Cilium logo. If eBee collects one, the flowers turn blue and can be picked for 100 points while the effect lasts. One Cilium power pill results in 50 points.');
-            $('#ghost-instructions').text('Picking a blue flower results in 100 points. Its returning eyes travel back to the flower house before it starts chasing eBee again.');
+            $('#powerpill-instructions').text('Each level has 4 Cilium power pills worth 50 points each. Collecting one turns the flowers blue so eBee can pick them for 100 points while the effect lasts.');
+            $('#ghost-instructions').text('Picking a blue flower scores 100 points. Its eyes return to the flower house before it starts chasing eBee again.');
         } else {
-            $('#powerpill-instructions').text('In every level there are 4 powerpills, which are a bit bigger than the regular ones. If Pac-Man eats those, he will get strong enough to eat the ghosts. You can see this indicated by the ghosts turning blue. One powerpill results in 50 points.');
-            $('#ghost-instructions').text('Eating a ghost results in 100 points. The soul of the ghost will return to the ghost house before starting to chase Pac-Man again.');
+            $('#powerpill-instructions').text('Each level has 4 larger power pills worth 50 points each. Eating one turns the ghosts blue so Pac-Man can eat them for a short time.');
+            $('#ghost-instructions').text('Eating a blue ghost scores 100 points. Its eyes return to the ghost house before it starts chasing Pac-Man again.');
         }
     }
 
@@ -431,6 +431,9 @@ function geronimo() {
         var server = game.serverMaxLevel;
         var override = readUserMaxLevelOverride();
         $('#server-max-level').text(server === 'unlimited' ? 'unlimited' : server);
+        $('#server-max-level-option').text(
+            server === 'unlimited' ? 'unlimited' : (server + (server === 1 ? ' level' : ' levels'))
+        );
 
         // Lock only gameplay config controls when the server forbids client overrides.
         // Cosmetic options like eBee mode remain local-only and editable.

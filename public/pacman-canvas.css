@@ -79,20 +79,36 @@ input[type="text"]:hover, input[type="text"]:focus, input[type="password"]:hover
 #settings-content label {
     line-height: 2;
 }
+#settings-content .settings-group-label {
+    color: #7fe7ff;
+    font-size: 13px;
+    margin: 4px 0 10px 0;
+}
+#settings-content .settings-hint {
+    color: rgba(255,255,255,0.78);
+    font-size: 10px;
+    line-height: 1.8;
+    margin: 4px 0 12px 0;
+}
+#settings-content #maxLevelCustom {
+    width: 68px;
+}
 #settings-content .settings-divider {
     border: 0;
     border-top: 1px solid rgba(255,255,255,0.25);
-    margin: 10px 0;
+    margin: 12px 0;
 }
-#settings-content select {
+#settings-content select,
+#settings-content input[type="number"] {
     background: #111;
     border: 1px solid rgba(255,255,255,0.5);
     color: #fff;
     font-family: 'Press Start 2P', cursive;
-    font-size: 10px;
+    font-size: 11px;
     padding: 4px 6px;
 }
-#settings-content select:disabled {
+#settings-content select:disabled,
+#settings-content input[type="number"]:disabled {
     opacity: 0.5;
 }
 .settings-badge {
