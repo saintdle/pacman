@@ -8,7 +8,7 @@ import { FAULT_BOUNDS, getDemoFaultSummary } from '../middleware/demo-fault.js';
 
 const READINESS_PROBE_HEADER = 'x-pacman-readiness-path';
 const READINESS_NODE_ID = randomUUID();
-const UPSTREAM_PROBE_TIMEOUT_MS = 750;
+const UPSTREAM_PROBE_TIMEOUT_MS = 1500;
 const UPSTREAMS = [
   ['score', 'SCORE_SERVICE_URL'],
   ['user', 'USER_SERVICE_URL'],
@@ -44,7 +44,10 @@ async function probeUpstream(url, probePath) {
   const target = upstreamTarget(url);
   try {
     const { ok, status } = await requestJson(url, '/readyz', {
-      headers: { [READINESS_PROBE_HEADER]: probePath.join(',') },
+      headers: {
+        connection: 'close',
+        [READINESS_PROBE_HEADER]: probePath.join(','),
+      },
       timeoutMs: UPSTREAM_PROBE_TIMEOUT_MS,
       recordMetrics: false,
     });

@@ -56,14 +56,15 @@ function waitForOwnedPodDeletion(namespace, release, timeoutMs = 120_000) {
 
 function assertWorkloads(namespace, release, roleMode, loadedDigest) {
   const fullname = `${release}-pacman`;
-  const deployments = [`${fullname}-${database}`, fullname];
-  if (roleMode === 'split') deployments.push(`${fullname}-score`, `${fullname}-user`);
+  const deployments = roleMode === 'split'
+    ? [`${fullname}-${database}`, `${fullname}-score`, `${fullname}-user`, fullname]
+    : [`${fullname}-${database}`, fullname];
   for (const dep of deployments) {
     kubectl(['-n', namespace, 'rollout', 'status', `deployment/${dep}`, '--timeout=180s']);
   }
 
   const roles = roleMode === 'split'
-    ? [['frontend', 'web'], ['score', 'score'], ['user', 'user']]
+    ? [['score', 'score'], ['user', 'user'], ['frontend', 'web']]
     : [['frontend', 'web']];
   for (const [component, role] of roles) {
     run(process.execPath, [

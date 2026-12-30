@@ -87,8 +87,10 @@ test('GET /readyz checks configured upstream readiness when enabled', async () =
     SCORE_SERVICE_URL: config.SCORE_SERVICE_URL,
   };
   const paths = [];
+  const connections = [];
   const upstream = http.createServer((req, res) => {
     paths.push(req.url);
+    connections.push(req.headers.connection);
     res.statusCode = 503;
     res.end('{"status":"not-ready"}');
   });
@@ -103,6 +105,7 @@ test('GET /readyz checks configured upstream readiness when enabled', async () =
     assert.equal(res.status, 503);
     assert.equal(res.body.status, 'not-ready');
     assert.deepEqual(paths, ['/readyz']);
+    assert.deepEqual(connections, ['close']);
   } finally {
     upstream.closeAllConnections();
     await new Promise((resolve) => upstream.close(resolve));
