@@ -57,11 +57,18 @@ jobs:
 
   candidate-lifecycle:
     name: chart-lifecycle (${{ matrix.database }})
-    runs-on: ubuntu-latest
+    # Temporary Mongo compatibility bridge: Ubuntu 24.04/26.04 kernels break MongoDB 8.0 WiredTiger in Kind.
+    # Retire this bridge by 2027-04-17; see https://github.com/actions/runner-images/issues/14254.
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         database: [mongo, postgres]
+        include:
+          - database: mongo
+            runner: ubuntu-22.04
+          - database: postgres
+            runner: ubuntu-latest
     steps:
       - name: Check out exact pull request source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -101,4 +108,6 @@ jobs:
           sudo install -m 0755 "$temp_dir/kind-linux-${kind_arch}" /usr/local/bin/kind
 
       - name: Run candidate install and upgrade lifecycle
-        run: node tools/check-pacman-lifecycle.mjs "$CHART_DIR" . "${{ matrix.database }}"
+        run: |
+          sudo sysctl -w fs.inotify.max_user_watches=655360 fs.inotify.max_user_instances=1280 >/dev/null
+          node tools/check-pacman-lifecycle.mjs "$CHART_DIR" . "${{ matrix.database }}"

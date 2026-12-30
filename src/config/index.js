@@ -48,7 +48,10 @@ const trustProxy = z.string().default('false').transform((value, ctx) => {
   return z.NEVER;
 });
 
-const schema = z.object({
+// Parse public and credential env vars separately from explicit process.env
+// lookups so static taint analysis does not treat non-secret config fields
+// (like HOST, PORT, APP_ROLE) as carrying secret values.
+const publicSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(8080),
   GRPC_PORT: z.coerce.number().int().positive().default(9090),
@@ -73,12 +76,6 @@ const schema = z.object({
   TRUST_PROXY: trustProxy,
   READINESS_CHECK_UPSTREAMS: boolish.default(false),
 
-  // Lab-only demo controls. Fault/incident actions require both
-  // DEMO_SECURITY_MODE=true and the configured token header. The token has no
-  // default value: lab mode may only be enabled with an explicit secret.
-  DEMO_SECURITY_MODE: boolish.default(false),
-  DEMO_TOKEN_HEADER: z.string().default('x-demo-token'),
-  DEMO_TOKEN: z.string().default(''),
   // Synthetic security probes stay off even when lab mode is on; each must be
   // explicitly enabled.
   DEMO_FILE_PROBE_ENABLED: boolish.default(false),
@@ -89,8 +86,6 @@ const schema = z.object({
   MONGO_NAMESPACE_SERVICE_HOST: z.string().optional(),
   MY_MONGO_PORT: z.coerce.number().int().positive().default(27017),
   MONGO_DATABASE: z.string().default('pacman'),
-  MONGO_AUTH_USER: z.string().optional(),
-  MONGO_AUTH_PWD: z.string().optional(),
   MONGO_REPLICA_SET: z.string().optional(),
   MONGO_USE_SSL: boolish.default(false),
   MONGO_VALIDATE_SSL: boolish.default(true),
@@ -105,10 +100,7 @@ const schema = z.object({
   POSTGRES_HOST: z.string().default('localhost'),
   POSTGRES_PORT: z.coerce.number().int().positive().default(5432),
   POSTGRES_DB: z.string().default('pacman'),
-  POSTGRES_USER: z.string().default('pacman'),
-  POSTGRES_PASSWORD: z.string().default('pacman'),
   POSTGRES_SSL: boolish.default(false),
-  POSTGRES_SSL_CA: z.string().optional(),
   POSTGRES_SSL_REJECT_UNAUTHORIZED: boolish.default(true),
   POSTGRES_POOL_MAX: z.coerce.number().int().positive().default(10),
   POSTGRES_CONNECTION_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
@@ -168,6 +160,20 @@ const schema = z.object({
   LIVE_STATS_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(300),
   LIVE_STATS_PAGE_SIZE: z.coerce.number().int().positive().max(100).default(10),
   SIMULATED_USERS_ENABLED: boolish.default(false),
+});
+
+// Lab-only demo controls and database credentials. Fault/incident actions
+// require both DEMO_SECURITY_MODE=true and the configured token header. The
+// token has no default value: lab mode may only be enabled with an explicit secret.
+const secretSchema = z.object({
+  DEMO_SECURITY_MODE: boolish.default(false),
+  DEMO_TOKEN_HEADER: z.string().default('x-demo-token'),
+  DEMO_TOKEN: z.string().default(''),
+  MONGO_AUTH_USER: z.string().optional(),
+  MONGO_AUTH_PWD: z.string().optional(),
+  POSTGRES_USER: z.string().default('pacman'),
+  POSTGRES_PASSWORD: z.string().default('pacman'),
+  POSTGRES_SSL_CA: z.string().optional(),
 }).superRefine((value, ctx) => {
   if (value.DEMO_SECURITY_MODE && value.DEMO_TOKEN.trim() === '') {
     ctx.addIssue({
@@ -178,15 +184,102 @@ const schema = z.object({
   }
 });
 
-const parsed = schema.safeParse(process.env);
-if (!parsed.success) {
-  console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);
+const publicParsed = publicSchema.safeParse({
+  NODE_ENV: process.env.NODE_ENV,
+  PORT: process.env.PORT,
+  GRPC_PORT: process.env.GRPC_PORT,
+  HOST: process.env.HOST,
+  LOG_LEVEL: process.env.LOG_LEVEL,
+  DB_TYPE: process.env.DB_TYPE,
+  FAIL_FAST_ON_DB_CONNECT: process.env.FAIL_FAST_ON_DB_CONNECT,
+  APP_ROLE: process.env.APP_ROLE,
+  APP_VERSION: process.env.APP_VERSION,
+  APP_VARIANT: process.env.APP_VARIANT,
+  APP_COLOR: process.env.APP_COLOR,
+  COMMIT_SHA: process.env.COMMIT_SHA,
+  BUILD_DATE: process.env.BUILD_DATE,
+  SCORE_SERVICE_URL: process.env.SCORE_SERVICE_URL,
+  USER_SERVICE_URL: process.env.USER_SERVICE_URL,
+  TRUST_PROXY: process.env.TRUST_PROXY,
+  READINESS_CHECK_UPSTREAMS: process.env.READINESS_CHECK_UPSTREAMS,
+  DEMO_FILE_PROBE_ENABLED: process.env.DEMO_FILE_PROBE_ENABLED,
+  DEMO_EXEC_PROBE_ENABLED: process.env.DEMO_EXEC_PROBE_ENABLED,
+  MONGO_SERVICE_HOST: process.env.MONGO_SERVICE_HOST,
+  MONGO_NAMESPACE_SERVICE_HOST: process.env.MONGO_NAMESPACE_SERVICE_HOST,
+  MY_MONGO_PORT: process.env.MY_MONGO_PORT,
+  MONGO_DATABASE: process.env.MONGO_DATABASE,
+  MONGO_REPLICA_SET: process.env.MONGO_REPLICA_SET,
+  MONGO_USE_SSL: process.env.MONGO_USE_SSL,
+  MONGO_VALIDATE_SSL: process.env.MONGO_VALIDATE_SSL,
+  MONGO_MAX_POOL_SIZE: process.env.MONGO_MAX_POOL_SIZE,
+  MONGO_MIN_POOL_SIZE: process.env.MONGO_MIN_POOL_SIZE,
+  MONGO_CONNECT_TIMEOUT_MS: process.env.MONGO_CONNECT_TIMEOUT_MS,
+  MONGO_SERVER_SELECTION_TIMEOUT_MS: process.env.MONGO_SERVER_SELECTION_TIMEOUT_MS,
+  MONGO_SOCKET_TIMEOUT_MS: process.env.MONGO_SOCKET_TIMEOUT_MS,
+  MONGO_WAIT_QUEUE_TIMEOUT_MS: process.env.MONGO_WAIT_QUEUE_TIMEOUT_MS,
+  POSTGRES_HOST: process.env.POSTGRES_HOST,
+  POSTGRES_PORT: process.env.POSTGRES_PORT,
+  POSTGRES_DB: process.env.POSTGRES_DB,
+  POSTGRES_SSL: process.env.POSTGRES_SSL,
+  POSTGRES_SSL_REJECT_UNAUTHORIZED: process.env.POSTGRES_SSL_REJECT_UNAUTHORIZED,
+  POSTGRES_POOL_MAX: process.env.POSTGRES_POOL_MAX,
+  POSTGRES_CONNECTION_TIMEOUT_MS: process.env.POSTGRES_CONNECTION_TIMEOUT_MS,
+  POSTGRES_IDLE_TIMEOUT_MS: process.env.POSTGRES_IDLE_TIMEOUT_MS,
+  POSTGRES_STATEMENT_TIMEOUT_MS: process.env.POSTGRES_STATEMENT_TIMEOUT_MS,
+  POSTGRES_QUERY_TIMEOUT_MS: process.env.POSTGRES_QUERY_TIMEOUT_MS,
+  MAX_LEVEL: process.env.MAX_LEVEL,
+  ALLOW_CLIENT_CONFIG_OVERRIDE: process.env.ALLOW_CLIENT_CONFIG_OVERRIDE,
+  GHOSTS_RELEASE_ALL: process.env.GHOSTS_RELEASE_ALL,
+  GHOST_DIFFICULTY: process.env.GHOST_DIFFICULTY,
+  EBEE_MODE: process.env.EBEE_MODE,
+  ALLOW_CLIENT_EBEE_MODE_OVERRIDE: process.env.ALLOW_CLIENT_EBEE_MODE_OVERRIDE,
+  LIVE_STATS_MAX_AGE_SECONDS: process.env.LIVE_STATS_MAX_AGE_SECONDS,
+  LIVE_STATS_PAGE_SIZE: process.env.LIVE_STATS_PAGE_SIZE,
+  SIMULATED_USERS_ENABLED: process.env.SIMULATED_USERS_ENABLED,
+});
+
+const secretParsed = secretSchema.safeParse({
+  DEMO_SECURITY_MODE: process.env.DEMO_SECURITY_MODE,
+  DEMO_TOKEN_HEADER: process.env.DEMO_TOKEN_HEADER,
+  DEMO_TOKEN: process.env.DEMO_TOKEN,
+  MONGO_AUTH_USER: process.env.MONGO_AUTH_USER,
+  MONGO_AUTH_PWD: process.env.MONGO_AUTH_PWD,
+  POSTGRES_USER: process.env.POSTGRES_USER,
+  POSTGRES_PASSWORD: process.env.POSTGRES_PASSWORD,
+  POSTGRES_SSL_CA: process.env.POSTGRES_SSL_CA,
+});
+
+if (!publicParsed.success || !secretParsed.success) {
+  const fieldErrors = {
+    ...(publicParsed.success ? {} : publicParsed.error.flatten().fieldErrors),
+  };
+  if (!secretParsed.success) {
+    for (const issue of secretParsed.error.issues) {
+      const key = String(issue.path[0] ?? 'secret');
+      fieldErrors[key] = [
+        ...(fieldErrors[key] ?? []),
+        key === 'DEMO_TOKEN' ? 'DEMO_TOKEN must be set when DEMO_SECURITY_MODE is enabled' : 'Invalid configuration value',
+      ];
+    }
+  }
+  console.error('Invalid environment configuration:', fieldErrors);
   throw new Error('Invalid environment configuration');
 }
 
+const pub = publicParsed.data;
+const sec = secretParsed.data;
+
 export const config = {
-  ...parsed.data,
+  ...pub,
+  DEMO_SECURITY_MODE: sec.DEMO_SECURITY_MODE,
+  DEMO_TOKEN_HEADER: sec.DEMO_TOKEN_HEADER,
+  DEMO_TOKEN: sec.DEMO_TOKEN,
+  MONGO_AUTH_USER: sec.MONGO_AUTH_USER,
+  MONGO_AUTH_PWD: sec.MONGO_AUTH_PWD,
+  POSTGRES_USER: sec.POSTGRES_USER,
+  POSTGRES_PASSWORD: sec.POSTGRES_PASSWORD,
+  POSTGRES_SSL_CA: sec.POSTGRES_SSL_CA,
   FAIL_FAST_ON_DB_CONNECT:
-    parsed.data.FAIL_FAST_ON_DB_CONNECT ?? (parsed.data.NODE_ENV === 'production' && parsed.data.DB_TYPE !== 'memory'),
+    pub.FAIL_FAST_ON_DB_CONNECT ?? (pub.NODE_ENV === 'production' && pub.DB_TYPE !== 'memory'),
 };
 export default config;

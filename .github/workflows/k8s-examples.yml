@@ -80,6 +80,8 @@ jobs:
           set -euo pipefail
           docker build \
             --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
             --file docker/Dockerfile \
             --build-arg COMMIT_SHA="$PACMAN_CHECKOUT_SHA" \
             --tag "$PACMAN_IMAGE" \
@@ -149,13 +151,33 @@ jobs:
             echo "PACMAN_NAMESPACE=$namespace"
             echo "PACMAN_KUBECONFIG=$kubeconfig"
           } >> "$GITHUB_ENV"
+          sudo sysctl -w fs.inotify.max_user_watches=655360 fs.inotify.max_user_instances=1280 >/dev/null
           kind create cluster \
             --name "$cluster_name" \
             --image kindest/node:v1.31.4 \
             --wait 120s \
             --kubeconfig "$kubeconfig"
           kind load docker-image "$PACMAN_IMAGE" --name "$cluster_name"
-          loaded_image_id=$(docker exec "${cluster_name}-control-plane" crictl inspecti "$PACMAN_IMAGE" | python3 -c 'import json, sys; status = json.load(sys.stdin)["status"]; expected_tag, expected_id = sys.argv[1:]; actual_id = status.get("id"); actual_id == expected_id or sys.exit("Kind image ID " + str(actual_id) + " does not match built Docker image ID " + expected_id); expected_tag in status.get("repoTags", []) or sys.exit("Kind did not load candidate tag " + expected_tag); digests = status.get("repoDigests", []); bool(digests) or sys.exit("Kind CRI did not report a candidate image digest"); print(digests[0])' "$PACMAN_IMAGE" "$PACMAN_DOCKER_IMAGE_ID")
+          loaded_image_id=$(docker exec "${cluster_name}-control-plane" crictl inspecti "$PACMAN_IMAGE" | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          status = data["status"]
+          expected_tag, expected_id, expected_rev = sys.argv[1:]
+          actual_id = status.get("id")
+          digests = status.get("repoDigests", [])
+          digest_ids = [d.split("@", 1)[1] for d in digests if "@" in d]
+          if actual_id != expected_id and expected_id not in digest_ids:
+              sys.exit(f"Kind image ID {actual_id} / digests {digest_ids} do not match built Docker image ID {expected_id}")
+          if expected_tag not in status.get("repoTags", []):
+              sys.exit("Kind did not load candidate tag " + expected_tag)
+          if not digests:
+              sys.exit("Kind CRI did not report a candidate image digest")
+          labels = data.get("info", {}).get("imageSpec", {}).get("config", {}).get("Labels") or {}
+          actual_rev = labels.get("org.opencontainers.image.revision")
+          if actual_rev != expected_rev:
+              sys.exit(f"Kind image revision {actual_rev} does not match expected {expected_rev}")
+          print(digests[0])
+          ' "$PACMAN_IMAGE" "$PACMAN_DOCKER_IMAGE_ID" "$PACMAN_CHECKOUT_SHA")
           printf 'PACMAN_IMAGE_ID=%s\n' "$loaded_image_id" >> "$GITHUB_ENV"
           printf 'Loaded Kind image digest: %s\n' "$loaded_image_id"
 
@@ -180,8 +202,8 @@ jobs:
           kubectl --kubeconfig "$PACMAN_KUBECONFIG" apply -f https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.31/deploy/local-path-storage.yaml
           kubectl --kubeconfig "$PACMAN_KUBECONFIG" patch storageclass local-path \
             -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
-          kubectl --kubeconfig "$PACMAN_KUBECONFIG" wait --for=condition=available deployment/local-path-provisioner \
-            -n local-path-storage --timeout=120s
+          kubectl --kubeconfig "$PACMAN_KUBECONFIG" -n local-path-storage \
+            rollout status deployment/local-path-provisioner --timeout=120s
 
       - name: Render isolated candidate overlays and validate manifests
         run: |

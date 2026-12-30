@@ -138,9 +138,46 @@ postgres:
   return filePath;
 }
 
+let activeNamespace = null;
+
+function dumpDiagnostics(namespace) {
+  const sections = [
+    ['Nodes', ['get', 'nodes', '-o', 'wide']],
+    ['Storage provisioner', ['-n', 'local-path-storage', 'get', 'pods', '-o', 'wide']],
+    ['StorageClass and PVs', ['get', 'storageclass,pv', '-o', 'wide']],
+  ];
+  if (namespace) {
+    sections.push(
+      [`Namespace ${namespace} resources`, ['-n', namespace, 'get', 'all,pvc,jobs', '-o', 'wide']],
+      [`Namespace ${namespace} events`, ['-n', namespace, 'get', 'events', '--sort-by=.lastTimestamp']],
+      [`Namespace ${namespace} pod descriptions`, ['-n', namespace, 'describe', 'pods']],
+    );
+  }
+  for (const [title, args] of sections) {
+    try {
+      console.error(`\n=== ${title} ===\n${kubectl(args)}`);
+    } catch { /* best-effort diagnostics */ }
+  }
+  if (!namespace) return;
+  try {
+    const podsJson = JSON.parse(kubectl(['-n', namespace, 'get', 'pods', '-o', 'json']));
+    for (const pod of podsJson.items ?? []) {
+      const podName = pod.metadata?.name;
+      if (!podName) continue;
+      for (const container of [...(pod.spec?.initContainers ?? []), ...(pod.spec?.containers ?? [])]) {
+        try {
+          const logs = kubectl(['-n', namespace, 'logs', podName, '-c', container.name, '--tail=100']);
+          console.error(`\n=== Logs ${podName}/${container.name} ===\n${logs}`);
+        } catch { /* container may not have started */ }
+      }
+    }
+  } catch { /* best-effort diagnostics */ }
+}
+
 function runMode(roleMode, loadedDigest) {
   const release = `pcl-${database}-${roleMode}`;
   const namespace = release;
+  activeNamespace = namespace;
   const fullname = `${release}-pacman`;
   const secretName = `${fullname}-${database}`;
   const pvcName = `${fullname}-${database}`;
@@ -190,25 +227,55 @@ function runMode(roleMode, loadedDigest) {
   databaseSentinel(namespace, fullname, true);
 
   kubectl(['delete', 'namespace', namespace, '--wait=true', '--timeout=2m']);
+  activeNamespace = null;
   console.log(`${database}/${roleMode}: install, upgrade, uninstall, reinstall, credentials, and data checks passed`);
 }
 
+const platform = `linux/${process.arch === 'arm64' ? 'arm64' : 'amd64'}`;
+
 try {
-  run('docker', ['build', '-f', path.join(repoDir, 'docker/Dockerfile'), '--build-arg', `COMMIT_SHA=${candidateSha}`, '-t', image, repoDir]);
+  run('docker', [
+    'build',
+    '--platform', platform,
+    '--provenance=false',
+    '--sbom=false',
+    '-f', path.join(repoDir, 'docker/Dockerfile'),
+    '--build-arg', `COMMIT_SHA=${candidateSha}`,
+    '-t', image,
+    repoDir,
+  ]);
+  const builtImageId = run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]);
+  const builtRevision = run('docker', ['image', 'inspect', '--format', '{{index .Config.Labels "org.opencontainers.image.revision"}}', image]);
+  if (builtRevision !== candidateSha) {
+    throw new Error(`Built image revision ${builtRevision} does not match source ${candidateSha}`);
+  }
+
   run('kind', ['create', 'cluster', '--name', clusterName, '--image', KIND_IMAGE, '--wait', '120s', '--kubeconfig', kubeconfig]);
   run('kind', ['load', 'docker-image', image, '--name', clusterName]);
 
   const criJson = JSON.parse(run('docker', ['exec', `${clusterName}-control-plane`, 'crictl', 'inspecti', image]));
-  const loadedDigest = criJson.status?.repoDigests?.[0];
+  const status = criJson.status ?? {};
+  const loadedDigests = status.repoDigests ?? [];
+  const loadedDigest = loadedDigests[0];
   if (!loadedDigest) throw new Error('Kind CRI did not report a loaded candidate image digest');
+  const digestIds = loadedDigests.filter((d) => d.includes('@')).map((d) => d.split('@')[1]);
+  if (status.id !== builtImageId && !digestIds.includes(builtImageId)) {
+    throw new Error(`Kind CRI image ID ${status.id} / digests ${digestIds.join(',')} do not match built Docker image ID ${builtImageId}`);
+  }
+  if (!(status.repoTags ?? []).includes(image)) {
+    throw new Error(`Kind did not load candidate image tag ${image}`);
+  }
 
   kubectl(['apply', '-f', LOCAL_PATH_URL]);
   kubectl(['patch', 'storageclass', 'local-path', '-p', '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}']);
-  kubectl(['wait', '--for=condition=available', 'deployment/local-path-provisioner', '-n', 'local-path-storage', '--timeout=120s']);
+  kubectl(['-n', 'local-path-storage', 'rollout', 'status', 'deployment/local-path-provisioner', '--timeout=120s']);
 
   runMode('default', loadedDigest);
   runMode('split', loadedDigest);
   console.log(`Pac-Man ${database} chart lifecycle passed for default and split roles (${candidateSha})`);
+} catch (err) {
+  dumpDiagnostics(activeNamespace);
+  throw err;
 } finally {
   try { run('kind', ['delete', 'cluster', '--name', clusterName, '--kubeconfig', kubeconfig]); } catch { /* ignore */ }
   rmSync(tmpDir, { recursive: true, force: true });

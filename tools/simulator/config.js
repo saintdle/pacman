@@ -28,10 +28,10 @@ function parseWithSchema(schema, value, prefix) {
   throw new Error(messages.join('; '));
 }
 
-function jsonEnv(env, name, fallback) {
-  if (!Object.hasOwn(env, name)) return fallback;
+function parseJsonEnv(raw, present, name, fallback) {
+  if (!present) return fallback;
   try {
-    return JSON.parse(env[name]);
+    return JSON.parse(raw);
   } catch {
     fail(name, 'must contain valid JSON');
   }
@@ -188,15 +188,10 @@ const envNum = (fallback, { min, max, integerOnly = true }) =>
       return n;
     });
 
+// Keep credential-related fields out of envSchema so static taint analysis
+// does not propagate DEMO_TOKEN taint onto non-secret simulator options.
 const envSchema = z
   .object({
-    DEMO_SECURITY_MODE: envBool(false),
-    DEMO_TOKEN: z.string().optional(),
-    DEMO_TOKEN_HEADER: z
-      .string()
-      .optional()
-      .transform((v) => v || 'x-demo-token')
-      .refine((v) => /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(v), 'must be a valid HTTP header name'),
     USERS: envNum(25, { min: 1, max: 100 }),
     DURATION_SECONDS: envNum(0, { min: 0, max: MAX_DURATION_SECONDS }),
     MIN_THINK_MS: envNum(750, { min: 0, max: 60_000 }),
@@ -226,29 +221,73 @@ const envSchema = z
     }
   });
 
+const demoSecurityModeSchema = envBool(false);
+
 export function loadSimulatorSettings(env = process.env) {
   const faults = parseWithSchema(
     faultsSchema,
-    jsonEnv(env, 'SIM_FAULTS_JSON', { enabled: false, seed: 42, durationSeconds: 0, rules: [] }),
+    parseJsonEnv(env.SIM_FAULTS_JSON, Object.hasOwn(env, 'SIM_FAULTS_JSON'), 'SIM_FAULTS_JSON', {
+      enabled: false,
+      seed: 42,
+      durationSeconds: 0,
+      rules: [],
+    }),
     'SIM_FAULTS_JSON',
   );
   const probes = parseWithSchema(
     probesSchema,
-    jsonEnv(env, 'SIM_SECURITY_PROBES_JSON', { enabled: false, seed: 42, durationSeconds: 0, operations: [] }),
+    parseJsonEnv(env.SIM_SECURITY_PROBES_JSON, Object.hasOwn(env, 'SIM_SECURITY_PROBES_JSON'), 'SIM_SECURITY_PROBES_JSON', {
+      enabled: false,
+      seed: 42,
+      durationSeconds: 0,
+      operations: [],
+    }),
     'SIM_SECURITY_PROBES_JSON',
   );
 
-  const parsedEnv = envSchema.safeParse(env);
+  const parsedEnv = envSchema.safeParse({
+    USERS: env.USERS,
+    DURATION_SECONDS: env.DURATION_SECONDS,
+    MIN_THINK_MS: env.MIN_THINK_MS,
+    MAX_THINK_MS: env.MAX_THINK_MS,
+    MIN_SESSION_SECONDS: env.MIN_SESSION_SECONDS,
+    MAX_SESSION_SECONDS: env.MAX_SESSION_SECONDS,
+    MIN_SESSION_GAP_MS: env.MIN_SESSION_GAP_MS,
+    MAX_SESSION_GAP_MS: env.MAX_SESSION_GAP_MS,
+    SCORE_SUBMIT_RATE: env.SCORE_SUBMIT_RATE,
+    FINAL_SCORE_SUBMIT_RATE: env.FINAL_SCORE_SUBMIT_RATE,
+    HIGH_SCORE_READ_RATE: env.HIGH_SCORE_READ_RATE,
+    REQUEST_TIMEOUT_MS: env.REQUEST_TIMEOUT_MS,
+    METRICS_INTERVAL_SECONDS: env.METRICS_INTERVAL_SECONDS,
+    PACMAN_BASE_URL: env.PACMAN_BASE_URL,
+    BASE_URL: env.BASE_URL,
+    STATIC_PATHS: env.STATIC_PATHS,
+  });
   if (!parsedEnv.success) {
     const issue = parsedEnv.error.issues[0];
     fail(issue.path.join('.') || 'env', issue.message);
   }
   const cfg = parsedEnv.data;
 
-  if ((faults.enabled || probes.enabled) && !cfg.DEMO_SECURITY_MODE) {
+  const parsedDemoMode = demoSecurityModeSchema.safeParse(env.DEMO_SECURITY_MODE);
+  if (!parsedDemoMode.success) {
+    fail('DEMO_SECURITY_MODE', parsedDemoMode.error.issues[0].message);
+  }
+  const demoSecurityMode = parsedDemoMode.data;
+
+  const demoToken = env.DEMO_TOKEN;
+  if (demoToken !== undefined && typeof demoToken !== 'string') {
+    fail('DEMO_TOKEN', 'must be a string');
+  }
+  const demoTokenHeader = env.DEMO_TOKEN_HEADER || 'x-demo-token';
+  if (typeof demoTokenHeader !== 'string' || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(demoTokenHeader)) {
+    fail('DEMO_TOKEN_HEADER', 'must be a valid HTTP header name');
+  }
+
+  if ((faults.enabled || probes.enabled) && !demoSecurityMode) {
     fail('DEMO_SECURITY_MODE', 'must be true when simulator faults or probes are enabled');
   }
-  if ((faults.enabled || probes.enabled) && (!cfg.DEMO_TOKEN || cfg.DEMO_TOKEN.trim() === '')) {
+  if ((faults.enabled || probes.enabled) && (!demoToken || demoToken.trim() === '')) {
     fail('DEMO_TOKEN', 'must be non-empty when simulator faults or probes are enabled');
   }
 
@@ -288,9 +327,9 @@ export function loadSimulatorSettings(env = process.env) {
     staticPaths,
     faults,
     probes,
-    demoSecurityMode: cfg.DEMO_SECURITY_MODE,
-    demoToken: cfg.DEMO_TOKEN,
-    demoTokenHeader: cfg.DEMO_TOKEN_HEADER,
+    demoSecurityMode,
+    demoToken,
+    demoTokenHeader,
     randomSeed: faults.enabled ? faults.seed : probes.enabled ? probes.seed : 42,
   };
 }
