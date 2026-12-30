@@ -2,23 +2,6 @@ name: Pac-Man chart CI
 
 on:
   pull_request:
-    paths:
-      - 'charts/pacman/**'
-      - 'test/chart/**'
-      - 'tools/check-pacman-lifecycle.mjs'
-      - 'tools/check-kubernetes-image-identity.js'
-      - 'docker/Dockerfile'
-      - 'src/**'
-      - 'public/**'
-      - 'proto/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'demo-fixtures/**'
-      - 'tools/healthcheck.js'
-      - 'tools/demo-exec-probe.js'
-      - 'tools/simulate-users.js'
-      - 'tools/simulator/**'
-      - '.github/workflows/chart-ci.yml'
   push:
     branches: [main]
     paths:
