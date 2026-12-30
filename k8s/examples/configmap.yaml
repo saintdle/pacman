@@ -6,6 +6,8 @@ metadata:
 data:
   MAX_LEVEL: "10"
   ALLOW_CLIENT_CONFIG_OVERRIDE: "false"
+  GHOSTS_RELEASE_ALL: "false"
+  GHOST_DIFFICULTY: "classic"
   EBEE_MODE: "true"
   ALLOW_CLIENT_EBEE_MODE_OVERRIDE: "false"
   APP_VARIANT: "stable"

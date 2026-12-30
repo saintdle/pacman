@@ -11,17 +11,9 @@
 // The public game API stays untouched.
 
 import { Router } from 'express';
-import { config } from '../config/index.js';
-import { incCounter } from '../metrics.js';
 import { getClientConfig } from './client-config.js';
-import { parseScoreSubmission } from './score-validation.js';
-import { getListOptions, paginate } from './list-options.js';
-
-function normalizeName(value) {
-  if (typeof value !== 'string') return null;
-  const name = value.trim().slice(0, 32);
-  return name || null;
-}
+import { listScoresHandler, submitScoreHandler } from './highscores.js';
+import { createUserHandler, listUserStatsHandler, updateUserStatsHandler } from './user.js';
 
 export function internalRouter() {
   const router = Router();
@@ -30,10 +22,7 @@ export function internalRouter() {
 
   router.get('/score/read', async (req, res, next) => {
     try {
-      incCounter('pacman_db_operations_total', { op: 'listTopScores', source: 'internal' });
-      const options = getListOptions(req, 10);
-      const scores = await req.app.locals.db.listTopScores(10000, options);
-      res.json(options.hasPagination ? paginate(scores, options) : scores.slice(0, 10));
+      await listScoresHandler(req, res, 'internal');
     } catch (err) {
       next(err);
     }
@@ -41,33 +30,7 @@ export function internalRouter() {
 
   router.post('/score/write', async (req, res, next) => {
     try {
-      const submission = parseScoreSubmission(req.body?.score, req.body?.level, config.MAX_LEVEL);
-      if (submission.error) return res.status(400).json({ error: submission.error });
-      const { score: userScore, level: userLevel } = submission;
-
-      incCounter('pacman_db_operations_total', { op: 'insertScore', source: 'internal' });
-      incCounter('pacman_score_submissions_total', { source: 'internal' });
-
-      await req.app.locals.db.insertScore({
-        name: req.body.name,
-        cloud: req.body.cloud,
-        zone: req.body.zone,
-        host: req.body.host,
-        score: userScore,
-        level: userLevel,
-        referer: req.headers.referer,
-        user_agent: req.headers['user-agent'],
-        hostname: req.hostname,
-        ip_addr: req.ip,
-      });
-
-      res.json({
-        name: req.body.name,
-        zone: req.body.zone,
-        score: userScore,
-        level: userLevel,
-        rs: 'success',
-      });
+      await submitScoreHandler(req, res, 'internal');
     } catch (err) {
       next(err);
     }
@@ -77,8 +40,7 @@ export function internalRouter() {
 
   router.get('/user/session', async (req, res, next) => {
     try {
-      incCounter('pacman_db_operations_total', { op: 'createUser', source: 'internal' });
-      const { id } = await req.app.locals.db.createUser(normalizeName(req.query.name));
+      const { id } = await createUserHandler(req, 'internal');
       res.json({ id });
     } catch (err) {
       next(err);
@@ -87,13 +49,7 @@ export function internalRouter() {
 
   router.get('/user/stats', async (req, res, next) => {
     try {
-      incCounter('pacman_db_operations_total', { op: 'listUserStats', source: 'internal' });
-      const options = getListOptions(req, config.LIVE_STATS_PAGE_SIZE);
-      const stats = await req.app.locals.db.listUserStats({
-        maxAgeSeconds: config.LIVE_STATS_MAX_AGE_SECONDS,
-        includeSimulated: options.includeSimulated,
-      });
-      res.json(options.hasPagination ? paginate(stats, options) : stats);
+      await listUserStatsHandler(req, res, 'internal');
     } catch (err) {
       next(err);
     }
@@ -101,30 +57,7 @@ export function internalRouter() {
 
   router.post('/user/stats', async (req, res, next) => {
     try {
-      const userId = req.body.userId;
-      if (!userId || typeof userId !== 'string') {
-        return res.status(400).json({ error: 'userId required' });
-      }
-
-      incCounter('pacman_db_operations_total', { op: 'updateUserStats', source: 'internal' });
-      incCounter('pacman_user_stat_updates_total', { source: 'internal' });
-
-      await req.app.locals.db.updateUserStats(userId, {
-        cloud: req.body.cloud,
-        name: normalizeName(req.body.name),
-        zone: req.body.zone,
-        host: req.body.host,
-        score: Number.isFinite(Number(req.body.score)) ? Number(req.body.score) : null,
-        level: Number.isFinite(Number(req.body.level)) ? Number(req.body.level) : null,
-        lives: Number.isFinite(Number(req.body.lives)) ? Number(req.body.lives) : null,
-        elapsedTime: Number.isFinite(Number(req.body.elapsedTime)) ? Number(req.body.elapsedTime) : null,
-        referer: req.headers.referer,
-        user_agent: req.headers['user-agent'],
-        hostname: req.hostname,
-        ip_addr: req.ip,
-      });
-
-      res.json({ rs: 'success' });
+      await updateUserStatsHandler(req, res, 'internal');
     } catch (err) {
       next(err);
     }

@@ -6,9 +6,48 @@ import { config } from '../config/index.js';
 const MAX_DELAY_MS = 10_000;
 const MIN_FAULT_STATUS = 500;
 const MAX_FAULT_STATUS = 599;
+const MAX_RECENT_FAULTS = 10;
 
 const VALID_ROLES = new Set(['web', 'score', 'user']);
 const VALID_OPERATIONS = new Set(['scoreRead', 'scoreWrite', 'userRead', 'userWrite', 'pageView']);
+
+export const FAULT_BOUNDS = {
+  delayMs: { min: 0, max: MAX_DELAY_MS },
+  status: { min: MIN_FAULT_STATUS, max: MAX_FAULT_STATUS },
+  roles: [...VALID_ROLES],
+  operations: [...VALID_OPERATIONS],
+};
+
+const faultState = {
+  total: 0,
+  statusFaults: 0,
+  delayFaults: 0,
+  lastFaultAt: null,
+  recent: [],
+};
+
+export function recordDemoFault({ role, operation, delayMs = 0, status = null }) {
+  if (!status && !(delayMs > 0)) return;
+  const at = new Date().toISOString();
+  faultState.total += 1;
+  if (status) faultState.statusFaults += 1;
+  if (delayMs > 0) faultState.delayFaults += 1;
+  faultState.lastFaultAt = at;
+  faultState.recent.unshift({ at, role, operation, delayMs, status });
+  if (faultState.recent.length > MAX_RECENT_FAULTS) {
+    faultState.recent.length = MAX_RECENT_FAULTS;
+  }
+}
+
+export function getDemoFaultSummary() {
+  return {
+    total: faultState.total,
+    statusFaults: faultState.statusFaults,
+    delayFaults: faultState.delayFaults,
+    lastFaultAt: faultState.lastFaultAt,
+    recent: faultState.recent.map((event) => ({ ...event })),
+  };
+}
 
 export const FAULT_HEADER_NAMES = [
   'x-demo-fault-role',
@@ -47,7 +86,7 @@ export function operationForRequest(req) {
   return match ? match.operation : 'pageView';
 }
 
-function parseFaultHeaders(req) {
+export function parseFaultHeaders(req) {
   const role = req.headers['x-demo-fault-role'];
   const operation = req.headers['x-demo-fault-operation'];
   if (!VALID_ROLES.has(role) || !VALID_OPERATIONS.has(operation)) return null;
@@ -94,8 +133,15 @@ export function demoFaultMiddleware() {
       // config.APP_ROLE here (see isIntendedTarget above), so omit it to
       // avoid emitting a duplicate role label in the exposition output.
       incCounter('pacman_demo_faults_total', { operation: fault.operation, status: String(fault.status) });
-      req.log?.warn({ role: fault.role, operation: fault.operation, status: fault.status }, 'demo fault injected');
+      recordDemoFault(fault);
+      req.log?.warn({ role: fault.role, operation: fault.operation, status: fault.status, delayMs: fault.delayMs }, 'demo fault injected');
       return res.status(fault.status).json({ error: 'demo fault injected', status: fault.status });
+    }
+
+    if (fault.delayMs > 0) {
+      incCounter('pacman_demo_faults_total', { operation: fault.operation, status: 'delay' });
+      recordDemoFault(fault);
+      req.log?.warn({ role: fault.role, operation: fault.operation, delayMs: fault.delayMs }, 'demo delay fault injected');
     }
 
     return next();

@@ -302,3 +302,76 @@ process.stdout.write(JSON.stringify({ status: res.status }));
     stopBackend(sink.child);
   }
 });
+
+test('GET /readyz/details records local and forwarded demo faults across split roles without leaking tokens', async () => {
+  const { child, port } = await startBackend({ ...demoEnv, APP_ROLE: 'score' });
+  try {
+    const script = `
+import request from 'supertest';
+import { MemoryAdapter } from './src/db/memory.js';
+import { createApp } from './src/app.js';
+const db = new MemoryAdapter();
+await db.connect();
+const app = createApp({ db });
+
+// Unauthorized fault attempt should not be recorded
+await request(app)
+  .get('/highscores/list')
+  .set('x-demo-fault-role', 'web')
+  .set('x-demo-fault-operation', 'scoreRead')
+  .set('x-demo-fault-status', '503');
+
+// Local delay-only fault on web
+const delayRes = await request(app)
+  .get('/version')
+  .set('x-demo-token', 'secret-demo')
+  .set('x-demo-fault-role', 'web')
+  .set('x-demo-fault-operation', 'pageView')
+  .set('x-demo-fault-delay-ms', '25');
+
+// Forwarded 503 status fault on score backend
+const fwdRes = await request(app)
+  .get('/highscores/list')
+  .set('x-demo-token', 'secret-demo')
+  .set('x-demo-fault-role', 'score')
+  .set('x-demo-fault-operation', 'scoreRead')
+  .set('x-demo-fault-delay-ms', '15')
+  .set('x-demo-fault-status', '503');
+
+const detailsRes = await request(app).get('/readyz/details');
+await db.disconnect();
+process.stdout.write(JSON.stringify({
+  delayStatus: delayRes.status,
+  fwdStatus: fwdRes.status,
+  detailsStatus: detailsRes.status,
+  details: detailsRes.body,
+}));
+`;
+    const out = runWithEnv(
+      { ...demoEnv, APP_ROLE: 'web', APP_VERSION: '1.2.3', SCORE_SERVICE_URL: `http://127.0.0.1:${port}` },
+      script,
+    );
+
+    assert.equal(out.delayStatus, 200);
+    assert.equal(out.fwdStatus, 503);
+    assert.equal(out.detailsStatus, 200);
+    assert.equal(out.details.version, '1.2.3');
+    assert.equal(out.details.architecture.mode, 'partial-split');
+    assert.equal(out.details.upstreams.score.healthy, true);
+    assert.equal(out.details.upstreams.score.target, `127.0.0.1:${port}`);
+    assert.equal(out.details.demo.enabled, true);
+    assert.equal(out.details.demo.faults.total, 2);
+    assert.equal(out.details.demo.faults.statusFaults, 1);
+    assert.equal(out.details.demo.faults.delayFaults, 2);
+    assert.equal(out.details.demo.faults.recent.length, 2);
+    assert.equal(out.details.demo.faults.recent[0].role, 'score');
+    assert.equal(out.details.demo.faults.recent[0].status, 503);
+    assert.equal(out.details.demo.faults.recent[1].role, 'web');
+    assert.equal(out.details.demo.faults.recent[1].status, null);
+    assert.equal(out.details.demo.faults.recent[1].delayMs, 25);
+    assert.ok(!JSON.stringify(out.details).includes('secret-demo'), 'demo token must never appear in /readyz/details');
+  } finally {
+    stopBackend(child);
+  }
+});
+

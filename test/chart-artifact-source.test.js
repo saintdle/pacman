@@ -28,7 +28,6 @@ test('every existing Helm setup action remains pinned to the reviewed v5 commit'
 });
 
 function candidateApi({
-  value = 'pacman',
   candidateSha = sourceCommit,
   candidateId = 147,
   candidatePath = '.github/workflows/chart-ci.yml',
@@ -39,10 +38,6 @@ function candidateApi({
   candidate = true,
 } = {}) {
   return async (url) => {
-    if (url.endsWith('/actions/variables?per_page=1')) return { ok: true, status: 200 };
-    if (url.includes('/actions/variables/PACMAN_CHART_PUBLISHER_AUTHORITY')) {
-      return { ok: true, status: 200, json: async () => ({ value }) };
-    }
     if (url.includes('/actions/workflows/chart-ci.yml/runs')) {
       return {
         ok: true,
@@ -69,7 +64,7 @@ test('chart artifact candidate accepts exact GitHub main workflow identities and
     '.github/workflows/chart-ci.yml@refs/heads/main',
   ]) {
     const valid = await validatePacmanChartCandidate({ event, token: 'fixture', fetch: candidateApi({ candidatePath }) });
-    assert.deepEqual(valid, { active: true, authority: 'pacman', sourceCommit, runId: '147' });
+    assert.deepEqual(valid, { sourceCommit, runId: '147' });
   }
 
   await assert.rejects(validatePacmanChartCandidate({
@@ -110,11 +105,6 @@ test('chart artifact candidate accepts exact GitHub main workflow identities and
       event: { workflow_run: workflowRun }, token: 'fixture', fetch: candidateApi(),
     }), /workflow_run must be a successful push/);
   }
-});
-
-test('legacy authority skips candidate publication work', async () => {
-  const result = await validatePacmanChartCandidate({ event, token: 'fixture', fetch: candidateApi({ value: 'helm-charts' }) });
-  assert.deepEqual(result, { active: false, authority: 'helm-charts' });
 });
 
 test('replay verifies the stored immutable package instead of rebuilding a timestamped Helm archive', async () => {
@@ -218,10 +208,6 @@ test('publishPacmanChartArtifact sends a bounded v1 envelope and replays workflo
 
   const fetch = async (url, options = {}) => {
     const parsed = new URL(url);
-    if (parsed.pathname.endsWith('/actions/variables')) return { ok: true, status: 200 };
-    if (parsed.pathname.endsWith('/actions/variables/PACMAN_CHART_PUBLISHER_AUTHORITY')) {
-      return { ok: true, status: 200, json: async () => ({ value: 'pacman' }) };
-    }
     if (parsed.pathname.endsWith('/actions/workflows/chart-ci.yml/runs')) {
       workflowQueries.push(parsed.searchParams.get('head_sha'));
       return {

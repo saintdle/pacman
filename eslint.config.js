@@ -3,7 +3,7 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: ['node_modules/**', 'public/**', 'coverage/**'],
+    ignores: ['node_modules/**', 'public/**', 'coverage/**', '.agentflow/**'],
   },
   js.configs.recommended,
   {

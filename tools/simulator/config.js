@@ -1,13 +1,9 @@
+import { z } from 'zod';
+
 const MAX_SEED = 0xffff_ffff;
 const MAX_DURATION_SECONDS = 3600;
 const MAX_RULES = 32;
-const LOGICAL_OPERATIONS = Object.freeze([
-  'scoreRead',
-  'scoreWrite',
-  'userRead',
-  'userWrite',
-  'pageView',
-]);
+const LOGICAL_OPERATIONS = ['scoreRead', 'scoreWrite', 'userRead', 'userWrite', 'pageView'];
 
 function roleCanHandleOperation(role, operation) {
   if (role === 'web') return true;
@@ -19,263 +15,295 @@ function fail(name, message) {
   throw new Error(`${name}: ${message}`);
 }
 
-function record(value, name, allowedKeys) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    fail(name, 'must be a JSON object');
-  }
-  for (const key of Object.keys(value)) {
-    if (!allowedKeys.includes(key)) fail(name, `contains unsupported field "${key}"`);
-  }
-  for (const key of allowedKeys) {
-    if (!Object.hasOwn(value, key)) fail(name, `is missing required field "${key}"`);
-  }
-  return value;
+function parseWithSchema(schema, value, prefix) {
+  const result = schema.safeParse(value);
+  if (result.success) return result.data;
+  const messages = result.error.issues.map((issue) => {
+    const path = issue.path.length ? `${prefix}.${issue.path.join('.')}` : prefix;
+    if (issue.code === 'unrecognized_keys') {
+      return `${path}: contains unsupported field "${issue.keys[0]}"`;
+    }
+    return `${path}: ${issue.message}`;
+  });
+  throw new Error(messages.join('; '));
 }
 
-function jsonEnv(env, name, fallback) {
-  if (!Object.hasOwn(env, name)) return fallback;
+function parseJsonEnv(raw, present, name, fallback) {
+  if (!present) return fallback;
   try {
-    return JSON.parse(env[name]);
+    return JSON.parse(raw);
   } catch {
     fail(name, 'must contain valid JSON');
   }
 }
 
-function boolean(value, name) {
-  if (typeof value !== 'boolean') fail(name, 'must be a boolean');
-  return value;
-}
-
-function integer(value, name, { min, max }) {
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    fail(name, `must be an integer from ${min} through ${max}`);
-  }
-  return value;
-}
-
-function rate(value, name, max = 1) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) {
-    fail(name, `must be a finite number from 0 through ${max}`);
-  }
-  return value;
-}
-
-function enumValue(value, name, allowed) {
-  if (typeof value !== 'string' || !allowed.includes(value)) {
-    fail(name, `must be one of ${allowed.join(', ')}`);
-  }
-  return value;
-}
-
-function uniqueStrings(value, name, allowed) {
-  if (!Array.isArray(value) || value.length === 0) fail(name, 'must be a non-empty array');
-  const selected = value.map((item, index) => enumValue(item, `${name}[${index}]`, allowed));
-  if (new Set(selected).size !== selected.length) fail(name, 'must not contain duplicates');
-  return selected;
-}
-
-function validateFaults(value) {
-  const name = 'SIM_FAULTS_JSON';
-  record(value, name, ['enabled', 'seed', 'durationSeconds', 'rules']);
-  const enabled = boolean(value.enabled, `${name}.enabled`);
-  const seed = integer(value.seed, `${name}.seed`, { min: 0, max: MAX_SEED });
-  const durationSeconds = integer(value.durationSeconds, `${name}.durationSeconds`, {
-    min: enabled ? 1 : 0,
-    max: MAX_DURATION_SECONDS,
-  });
-  if (!Array.isArray(value.rules) || value.rules.length > MAX_RULES) {
-    fail(`${name}.rules`, `must be an array with at most ${MAX_RULES} entries`);
-  }
-
-  const usedOperations = new Set();
-  const rules = value.rules.map((rule, index) => {
-    const ruleName = `${name}.rules[${index}]`;
-    record(rule, ruleName, [
-      'operations',
-      'targetRole',
-      'errorRate',
-      'errorStatus',
-      'delayRate',
-      'delayMs',
-    ]);
-    const operations = uniqueStrings(rule.operations, `${ruleName}.operations`, LOGICAL_OPERATIONS);
-    const targetRole = enumValue(rule.targetRole, `${ruleName}.targetRole`, [
-      'web',
-      'score',
-      'user',
-    ]);
-    for (const operation of operations) {
-      if (!roleCanHandleOperation(targetRole, operation)) {
-        fail(`${ruleName}.targetRole`, `cannot consume operation "${operation}"`);
+const faultRuleSchema = z
+  .object({
+    operations: z
+      .array(z.enum(LOGICAL_OPERATIONS))
+      .min(1)
+      .refine((ops) => new Set(ops).size === ops.length, 'must not contain duplicates'),
+    targetRole: z.enum(['web', 'score', 'user']),
+    errorRate: z.number().finite().min(0).max(1),
+    errorStatus: z.number().int().min(500).max(599),
+    delayRate: z.number().finite().min(0).max(1),
+    delayMs: z
+      .object({
+        min: z.number().int().min(0).max(10_000),
+        max: z.number().int().min(0).max(10_000),
+      })
+      .strict()
+      .refine((d) => d.min <= d.max, 'min must not exceed max'),
+  })
+  .strict()
+  .superRefine((rule, ctx) => {
+    for (const op of rule.operations) {
+      if (!roleCanHandleOperation(rule.targetRole, op)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['targetRole'],
+          message: `cannot consume operation "${op}"`,
+        });
       }
-      if (usedOperations.has(operation))
-        fail(`${name}.rules`, `operation "${operation}" appears in multiple rules`);
-      usedOperations.add(operation);
     }
+    if (rule.errorRate + rule.delayRate > 1) {
+      ctx.addIssue({ code: 'custom', message: 'errorRate plus delayRate must not exceed 1' });
+    }
+    if (rule.errorRate === 0 && rule.delayRate === 0) {
+      ctx.addIssue({ code: 'custom', message: 'must enable an error or delay fault' });
+    }
+    if (rule.delayRate > 0 && rule.delayMs.max === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['delayMs'],
+        message: 'max must be positive when delayRate is enabled',
+      });
+    }
+  });
 
-    const errorRate = rate(rule.errorRate, `${ruleName}.errorRate`);
-    const errorStatus = integer(rule.errorStatus, `${ruleName}.errorStatus`, {
-      min: 500,
-      max: 599,
+const faultsSchema = z
+  .object({
+    enabled: z.boolean(),
+    seed: z.number().int().min(0).max(MAX_SEED),
+    durationSeconds: z.number().int().min(0).max(MAX_DURATION_SECONDS),
+    rules: z.array(faultRuleSchema).max(MAX_RULES),
+  })
+  .strict()
+  .superRefine((cfg, ctx) => {
+    if (cfg.enabled && cfg.durationSeconds < 1) {
+      ctx.addIssue({ code: 'custom', path: ['durationSeconds'], message: 'must be at least 1 when enabled' });
+    }
+    if (cfg.enabled && cfg.rules.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['rules'], message: 'must contain at least one rule when enabled' });
+    }
+    const seen = new Set();
+    for (const rule of cfg.rules) {
+      for (const op of rule.operations) {
+        if (seen.has(op)) {
+          ctx.addIssue({ code: 'custom', path: ['rules'], message: `operation "${op}" appears in multiple rules` });
+        }
+        seen.add(op);
+      }
+    }
+  });
+
+const probeOpSchema = z
+  .object({
+    operation: z.enum(['fileProbe', 'execProbe']),
+    ratePerSecond: z.number().finite().min(0).max(10),
+    maxCount: z.number().int().min(1).max(1000),
+  })
+  .strict();
+
+const probesSchema = z
+  .object({
+    enabled: z.boolean(),
+    seed: z.number().int().min(0).max(MAX_SEED),
+    durationSeconds: z.number().int().min(0).max(MAX_DURATION_SECONDS),
+    operations: z.array(probeOpSchema).max(2),
+  })
+  .strict()
+  .superRefine((cfg, ctx) => {
+    if (cfg.enabled && cfg.durationSeconds < 1) {
+      ctx.addIssue({ code: 'custom', path: ['durationSeconds'], message: 'must be at least 1 when enabled' });
+    }
+    if (cfg.enabled && cfg.operations.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['operations'], message: 'must contain an operation when enabled' });
+    }
+    const seen = new Set();
+    let totalRate = 0;
+    let totalCount = 0;
+    for (let i = 0; i < cfg.operations.length; i += 1) {
+      const item = cfg.operations[i];
+      if (seen.has(item.operation)) {
+        ctx.addIssue({ code: 'custom', path: ['operations'], message: `operation "${item.operation}" appears more than once` });
+      }
+      seen.add(item.operation);
+      if (cfg.enabled && item.ratePerSecond === 0) {
+        ctx.addIssue({ code: 'custom', path: ['operations', i, 'ratePerSecond'], message: 'must be positive when probes are enabled' });
+      }
+      totalRate += item.ratePerSecond;
+      totalCount += item.maxCount;
+    }
+    if (totalRate > 10) {
+      ctx.addIssue({ code: 'custom', path: ['operations'], message: 'combined ratePerSecond must not exceed 10' });
+    }
+    if (totalCount > 1000) {
+      ctx.addIssue({ code: 'custom', path: ['operations'], message: 'combined maxCount must not exceed 1000' });
+    }
+  });
+
+const envBool = (fallback) =>
+  z
+    .string()
+    .optional()
+    .transform((raw, ctx) => {
+      if (raw === undefined) return fallback;
+      const v = raw.trim().toLowerCase();
+      if (['true', '1', 'yes', 'on'].includes(v)) return true;
+      if (['false', '0', 'no', 'off'].includes(v)) return false;
+      ctx.addIssue({ code: 'custom', message: 'must be true or false' });
+      return z.NEVER;
     });
-    const delayRate = rate(rule.delayRate, `${ruleName}.delayRate`);
-    if (errorRate + delayRate > 1) fail(ruleName, 'errorRate plus delayRate must not exceed 1');
-    if (errorRate === 0 && delayRate === 0) fail(ruleName, 'must enable an error or delay fault');
 
-    record(rule.delayMs, `${ruleName}.delayMs`, ['min', 'max']);
-    const min = integer(rule.delayMs.min, `${ruleName}.delayMs.min`, { min: 0, max: 10_000 });
-    const max = integer(rule.delayMs.max, `${ruleName}.delayMs.max`, { min: 0, max: 10_000 });
-    if (min > max) fail(`${ruleName}.delayMs`, 'min must not exceed max');
-    if (delayRate > 0 && max === 0)
-      fail(`${ruleName}.delayMs`, 'max must be positive when delayRate is enabled');
+const envNum = (fallback, { min, max, integerOnly = true }) =>
+  z
+    .union([z.string(), z.number()])
+    .optional()
+    .transform((raw, ctx) => {
+      if (raw === undefined) return fallback;
+      const str = String(raw).trim();
+      if (!str || !/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(str)) {
+        ctx.addIssue({ code: 'custom', message: 'must be a number' });
+        return z.NEVER;
+      }
+      const n = Number(str);
+      if (!Number.isFinite(n) || n < min || n > max || (integerOnly && !Number.isSafeInteger(n))) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `must be ${integerOnly ? 'an integer' : 'a finite number'} from ${min} through ${max}`,
+        });
+        return z.NEVER;
+      }
+      return n;
+    });
 
-    return { operations, targetRole, errorRate, errorStatus, delayRate, delayMs: { min, max } };
+// Keep credential-related fields out of envSchema so static taint analysis
+// does not propagate DEMO_TOKEN taint onto non-secret simulator options.
+const envSchema = z
+  .object({
+    USERS: envNum(25, { min: 1, max: 100 }),
+    DURATION_SECONDS: envNum(0, { min: 0, max: MAX_DURATION_SECONDS }),
+    MIN_THINK_MS: envNum(750, { min: 0, max: 60_000 }),
+    MAX_THINK_MS: envNum(3500, { min: 1, max: 60_000 }),
+    MIN_SESSION_SECONDS: envNum(45, { min: 1, max: MAX_DURATION_SECONDS }),
+    MAX_SESSION_SECONDS: envNum(180, { min: 1, max: MAX_DURATION_SECONDS }),
+    MIN_SESSION_GAP_MS: envNum(250, { min: 0, max: 60_000 }),
+    MAX_SESSION_GAP_MS: envNum(3000, { min: 0, max: 60_000 }),
+    SCORE_SUBMIT_RATE: envNum(0.08, { min: 0, max: 1, integerOnly: false }),
+    FINAL_SCORE_SUBMIT_RATE: envNum(0.7, { min: 0, max: 1, integerOnly: false }),
+    HIGH_SCORE_READ_RATE: envNum(0.35, { min: 0, max: 1, integerOnly: false }),
+    REQUEST_TIMEOUT_MS: envNum(4000, { min: 100, max: 60_000 }),
+    METRICS_INTERVAL_SECONDS: envNum(30, { min: 5, max: MAX_DURATION_SECONDS }),
+    PACMAN_BASE_URL: z.string().optional(),
+    BASE_URL: z.string().optional(),
+    STATIC_PATHS: z.string().optional(),
+  })
+  .superRefine((e, ctx) => {
+    if (e.MAX_THINK_MS < e.MIN_THINK_MS) {
+      ctx.addIssue({ code: 'custom', path: ['MAX_THINK_MS'], message: 'must be greater than or equal to MIN_THINK_MS' });
+    }
+    if (e.MAX_SESSION_SECONDS < e.MIN_SESSION_SECONDS) {
+      ctx.addIssue({ code: 'custom', path: ['MAX_SESSION_SECONDS'], message: 'must be greater than or equal to MIN_SESSION_SECONDS' });
+    }
+    if (e.MAX_SESSION_GAP_MS < e.MIN_SESSION_GAP_MS) {
+      ctx.addIssue({ code: 'custom', path: ['MAX_SESSION_GAP_MS'], message: 'must be greater than or equal to MIN_SESSION_GAP_MS' });
+    }
   });
-  if (enabled && rules.length === 0)
-    fail(`${name}.rules`, 'must contain at least one rule when enabled');
-  return { enabled, seed, durationSeconds, rules };
-}
 
-function validateProbes(value) {
-  const name = 'SIM_SECURITY_PROBES_JSON';
-  record(value, name, ['enabled', 'seed', 'durationSeconds', 'operations']);
-  const enabled = boolean(value.enabled, `${name}.enabled`);
-  const seed = integer(value.seed, `${name}.seed`, { min: 0, max: MAX_SEED });
-  const durationSeconds = integer(value.durationSeconds, `${name}.durationSeconds`, {
-    min: enabled ? 1 : 0,
-    max: MAX_DURATION_SECONDS,
-  });
-  if (!Array.isArray(value.operations) || value.operations.length > 2) {
-    fail(`${name}.operations`, 'must be an array containing at most fileProbe and execProbe');
-  }
-  const usedOperations = new Set();
-  let totalRate = 0;
-  let totalCount = 0;
-  const operations = value.operations.map((item, index) => {
-    const operationName = `${name}.operations[${index}]`;
-    record(item, operationName, ['operation', 'ratePerSecond', 'maxCount']);
-    const operation = enumValue(item.operation, `${operationName}.operation`, [
-      'fileProbe',
-      'execProbe',
-    ]);
-    if (usedOperations.has(operation))
-      fail(`${name}.operations`, `operation "${operation}" appears more than once`);
-    usedOperations.add(operation);
-    const ratePerSecond = rate(item.ratePerSecond, `${operationName}.ratePerSecond`, 10);
-    const maxCount = integer(item.maxCount, `${operationName}.maxCount`, { min: 1, max: 1000 });
-    if (enabled && ratePerSecond === 0)
-      fail(`${operationName}.ratePerSecond`, 'must be positive when probes are enabled');
-    totalRate += ratePerSecond;
-    totalCount += maxCount;
-    return { operation, ratePerSecond, maxCount };
-  });
-  if (totalRate > 10) fail(`${name}.operations`, 'combined ratePerSecond must not exceed 10');
-  if (totalCount > 1000) fail(`${name}.operations`, 'combined maxCount must not exceed 1000');
-  if (enabled && operations.length === 0)
-    fail(`${name}.operations`, 'must contain an operation when enabled');
-  return { enabled, seed, durationSeconds, operations };
-}
-
-function parseEnvBoolean(env, name, fallback) {
-  if (!Object.hasOwn(env, name)) return fallback;
-  const raw = String(env[name]).trim().toLowerCase();
-  if (['true', '1', 'yes', 'on'].includes(raw)) return true;
-  if (['false', '0', 'no', 'off'].includes(raw)) return false;
-  fail(name, 'must be true or false');
-}
-
-function envNumber(env, name, fallback, { min, max, integerOnly = true }) {
-  if (!Object.hasOwn(env, name)) return fallback;
-  const raw = String(env[name]).trim();
-  if (!raw || !/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) fail(name, 'must be a number');
-  const value = Number(raw);
-  if (
-    !Number.isFinite(value) ||
-    value < min ||
-    value > max ||
-    (integerOnly && !Number.isSafeInteger(value))
-  ) {
-    fail(
-      name,
-      `must be ${integerOnly ? 'an integer' : 'a finite number'} from ${min} through ${max}`,
-    );
-  }
-  return value;
-}
-
-function parseFaults(env) {
-  const fallback = { enabled: false, seed: 42, durationSeconds: 0, rules: [] };
-  return validateFaults(jsonEnv(env, 'SIM_FAULTS_JSON', fallback));
-}
-
-function parseProbes(env) {
-  const fallback = { enabled: false, seed: 42, durationSeconds: 0, operations: [] };
-  return validateProbes(jsonEnv(env, 'SIM_SECURITY_PROBES_JSON', fallback));
-}
+const demoSecurityModeSchema = envBool(false);
 
 export function loadSimulatorSettings(env = process.env) {
-  const faults = parseFaults(env);
-  const probes = parseProbes(env);
-  const demoSecurityMode = parseEnvBoolean(env, 'DEMO_SECURITY_MODE', false);
-  const demoToken = env.DEMO_TOKEN;
-  if ((faults.enabled || probes.enabled) && !demoSecurityMode) {
-    fail('DEMO_SECURITY_MODE', 'must be true when simulator faults or probes are enabled');
+  const faults = parseWithSchema(
+    faultsSchema,
+    parseJsonEnv(env.SIM_FAULTS_JSON, Object.hasOwn(env, 'SIM_FAULTS_JSON'), 'SIM_FAULTS_JSON', {
+      enabled: false,
+      seed: 42,
+      durationSeconds: 0,
+      rules: [],
+    }),
+    'SIM_FAULTS_JSON',
+  );
+  const probes = parseWithSchema(
+    probesSchema,
+    parseJsonEnv(env.SIM_SECURITY_PROBES_JSON, Object.hasOwn(env, 'SIM_SECURITY_PROBES_JSON'), 'SIM_SECURITY_PROBES_JSON', {
+      enabled: false,
+      seed: 42,
+      durationSeconds: 0,
+      operations: [],
+    }),
+    'SIM_SECURITY_PROBES_JSON',
+  );
+
+  const parsedEnv = envSchema.safeParse({
+    USERS: env.USERS,
+    DURATION_SECONDS: env.DURATION_SECONDS,
+    MIN_THINK_MS: env.MIN_THINK_MS,
+    MAX_THINK_MS: env.MAX_THINK_MS,
+    MIN_SESSION_SECONDS: env.MIN_SESSION_SECONDS,
+    MAX_SESSION_SECONDS: env.MAX_SESSION_SECONDS,
+    MIN_SESSION_GAP_MS: env.MIN_SESSION_GAP_MS,
+    MAX_SESSION_GAP_MS: env.MAX_SESSION_GAP_MS,
+    SCORE_SUBMIT_RATE: env.SCORE_SUBMIT_RATE,
+    FINAL_SCORE_SUBMIT_RATE: env.FINAL_SCORE_SUBMIT_RATE,
+    HIGH_SCORE_READ_RATE: env.HIGH_SCORE_READ_RATE,
+    REQUEST_TIMEOUT_MS: env.REQUEST_TIMEOUT_MS,
+    METRICS_INTERVAL_SECONDS: env.METRICS_INTERVAL_SECONDS,
+    PACMAN_BASE_URL: env.PACMAN_BASE_URL,
+    BASE_URL: env.BASE_URL,
+    STATIC_PATHS: env.STATIC_PATHS,
+  });
+  if (!parsedEnv.success) {
+    const issue = parsedEnv.error.issues[0];
+    fail(issue.path.join('.') || 'env', issue.message);
   }
-  if (
-    (faults.enabled || probes.enabled) &&
-    (typeof demoToken !== 'string' || demoToken.trim() === '')
-  ) {
-    fail('DEMO_TOKEN', 'must be non-empty when simulator faults or probes are enabled');
+  const cfg = parsedEnv.data;
+
+  const parsedDemoMode = demoSecurityModeSchema.safeParse(env.DEMO_SECURITY_MODE);
+  if (!parsedDemoMode.success) {
+    fail('DEMO_SECURITY_MODE', parsedDemoMode.error.issues[0].message);
+  }
+  const demoSecurityMode = parsedDemoMode.data;
+
+  const demoToken = env.DEMO_TOKEN;
+  if (demoToken !== undefined && typeof demoToken !== 'string') {
+    fail('DEMO_TOKEN', 'must be a string');
   }
   const demoTokenHeader = env.DEMO_TOKEN_HEADER || 'x-demo-token';
-  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(demoTokenHeader)) {
+  if (typeof demoTokenHeader !== 'string' || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(demoTokenHeader)) {
     fail('DEMO_TOKEN_HEADER', 'must be a valid HTTP header name');
   }
 
-  const users = envNumber(env, 'USERS', 25, { min: 1, max: 100 });
-  const durationSeconds = envNumber(env, 'DURATION_SECONDS', 0, {
-    min: 0,
-    max: MAX_DURATION_SECONDS,
-  });
-  const minThinkMs = envNumber(env, 'MIN_THINK_MS', 750, { min: 0, max: 60_000 });
-  const maxThinkMs = envNumber(env, 'MAX_THINK_MS', 3500, { min: 1, max: 60_000 });
-  const minSessionSeconds = envNumber(env, 'MIN_SESSION_SECONDS', 45, {
-    min: 1,
-    max: MAX_DURATION_SECONDS,
-  });
-  const maxSessionSeconds = envNumber(env, 'MAX_SESSION_SECONDS', 180, {
-    min: 1,
-    max: MAX_DURATION_SECONDS,
-  });
-  const minSessionGapMs = envNumber(env, 'MIN_SESSION_GAP_MS', 250, { min: 0, max: 60_000 });
-  const maxSessionGapMs = envNumber(env, 'MAX_SESSION_GAP_MS', 3000, { min: 0, max: 60_000 });
-  if (maxThinkMs < minThinkMs)
-    fail('MAX_THINK_MS', 'must be greater than or equal to MIN_THINK_MS');
-  if (maxSessionSeconds < minSessionSeconds)
-    fail('MAX_SESSION_SECONDS', 'must be greater than or equal to MIN_SESSION_SECONDS');
-  if (maxSessionGapMs < minSessionGapMs)
-    fail('MAX_SESSION_GAP_MS', 'must be greater than or equal to MIN_SESSION_GAP_MS');
+  if ((faults.enabled || probes.enabled) && !demoSecurityMode) {
+    fail('DEMO_SECURITY_MODE', 'must be true when simulator faults or probes are enabled');
+  }
+  if ((faults.enabled || probes.enabled) && (!demoToken || demoToken.trim() === '')) {
+    fail('DEMO_TOKEN', 'must be non-empty when simulator faults or probes are enabled');
+  }
 
-  const baseUrl = env.PACMAN_BASE_URL || env.BASE_URL || 'http://127.0.0.1:8080';
+  const baseUrl = cfg.PACMAN_BASE_URL || cfg.BASE_URL || 'http://127.0.0.1:8080';
   let parsedBaseUrl;
   try {
     parsedBaseUrl = new URL(baseUrl);
   } catch {
     fail('PACMAN_BASE_URL', 'must be an absolute HTTP or HTTPS URL');
   }
-  if (
-    !['http:', 'https:'].includes(parsedBaseUrl.protocol) ||
-    parsedBaseUrl.username ||
-    parsedBaseUrl.password
-  ) {
+  if (!['http:', 'https:'].includes(parsedBaseUrl.protocol) || parsedBaseUrl.username || parsedBaseUrl.password) {
     fail('PACMAN_BASE_URL', 'must be an HTTP or HTTPS URL without credentials');
   }
 
   const staticPaths = Object.hasOwn(env, 'STATIC_PATHS')
-    ? String(env.STATIC_PATHS)
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean)
+    ? String(env.STATIC_PATHS).split(',').map((item) => item.trim()).filter(Boolean)
     : undefined;
   if (staticPaths?.some((path) => !path.startsWith('/') || path.startsWith('//'))) {
     fail('STATIC_PATHS', 'entries must be absolute paths on the configured server');
@@ -283,32 +311,19 @@ export function loadSimulatorSettings(env = process.env) {
 
   return {
     baseUrl,
-    users,
-    durationSeconds,
-    minThinkMs,
-    maxThinkMs,
-    minSessionMs: minSessionSeconds * 1000,
-    maxSessionMs: maxSessionSeconds * 1000,
-    minSessionGapMs,
-    maxSessionGapMs,
-    scoreSubmitRate: envNumber(env, 'SCORE_SUBMIT_RATE', 0.08, {
-      min: 0,
-      max: 1,
-      integerOnly: false,
-    }),
-    finalScoreSubmitRate: envNumber(env, 'FINAL_SCORE_SUBMIT_RATE', 0.7, {
-      min: 0,
-      max: 1,
-      integerOnly: false,
-    }),
-    highScoreReadRate: envNumber(env, 'HIGH_SCORE_READ_RATE', 0.35, {
-      min: 0,
-      max: 1,
-      integerOnly: false,
-    }),
-    timeoutMs: envNumber(env, 'REQUEST_TIMEOUT_MS', 4000, { min: 100, max: 60_000 }),
-    metricsIntervalMs:
-      envNumber(env, 'METRICS_INTERVAL_SECONDS', 30, { min: 5, max: MAX_DURATION_SECONDS }) * 1000,
+    users: cfg.USERS,
+    durationSeconds: cfg.DURATION_SECONDS,
+    minThinkMs: cfg.MIN_THINK_MS,
+    maxThinkMs: cfg.MAX_THINK_MS,
+    minSessionMs: cfg.MIN_SESSION_SECONDS * 1000,
+    maxSessionMs: cfg.MAX_SESSION_SECONDS * 1000,
+    minSessionGapMs: cfg.MIN_SESSION_GAP_MS,
+    maxSessionGapMs: cfg.MAX_SESSION_GAP_MS,
+    scoreSubmitRate: cfg.SCORE_SUBMIT_RATE,
+    finalScoreSubmitRate: cfg.FINAL_SCORE_SUBMIT_RATE,
+    highScoreReadRate: cfg.HIGH_SCORE_READ_RATE,
+    timeoutMs: cfg.REQUEST_TIMEOUT_MS,
+    metricsIntervalMs: cfg.METRICS_INTERVAL_SECONDS * 1000,
     staticPaths,
     faults,
     probes,

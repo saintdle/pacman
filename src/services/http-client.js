@@ -1,16 +1,54 @@
 import { incCounter, observeHistogram } from '../metrics.js';
 import { config } from '../config/index.js';
 import { demoAuthorized } from '../demo/guard.js';
-import { FAULT_HEADER_NAMES } from '../middleware/demo-fault.js';
+import {
+  FAULT_HEADER_NAMES,
+  operationForRequest,
+  parseFaultHeaders,
+  recordDemoFault,
+} from '../middleware/demo-fault.js';
 
 const DEFAULT_TIMEOUT_MS = 2000;
 
-export async function requestJson(baseUrl, path, { method = 'GET', body, headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+function targetRoleForPath(pathname) {
+  if (pathname.startsWith('/internal/score/')) return 'score';
+  if (pathname.startsWith('/internal/user/')) return 'user';
+  return null;
+}
+
+function recordForwardedFaultIfTriggered(method, pathname, headers, resStatus, resOk, payload) {
+  const fault = parseFaultHeaders({ headers });
+  if (!fault) return;
+  const targetRole = targetRoleForPath(pathname);
+  const operation = operationForRequest({ method, path: pathname });
+  if (!targetRole || fault.role !== targetRole || fault.operation !== operation) return;
+
+  if (resStatus >= 500 && resStatus <= 599 && payload?.error === 'demo fault injected') {
+    recordDemoFault({ role: fault.role, operation: fault.operation, delayMs: fault.delayMs, status: resStatus });
+  } else if (resOk && fault.delayMs > 0 && !fault.status) {
+    recordDemoFault({ role: fault.role, operation: fault.operation, delayMs: fault.delayMs, status: null });
+  }
+}
+
+export function upstreamTarget(url) {
+  const parsed = url instanceof URL ? url : new URL(url);
+  if (!parsed.hostname) return 'unknown';
+  if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1') {
+    return parsed.host;
+  }
+  return parsed.hostname;
+}
+
+export async function requestJson(
+  baseUrl,
+  path,
+  { method = 'GET', body, headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS, recordMetrics = true } = {},
+) {
   const url = new URL(path, baseUrl);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   const start = performance.now();
-  const target = url.hostname || 'unknown';
+  const target = upstreamTarget(url);
 
   try {
     const res = await fetch(url, {
@@ -28,16 +66,28 @@ export async function requestJson(baseUrl, path, { method = 'GET', body, headers
       redirect: 'error',
     });
     const text = await res.text();
-    const payload = text ? JSON.parse(text) : null;
+    let payload = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = { error: text };
+      }
+    }
 
     const elapsed = performance.now() - start;
-    incCounter('pacman_upstream_requests_total', { target, method, status: String(res.status) });
-    observeHistogram('pacman_upstream_latency_ms', elapsed, { target, method });
+    if (recordMetrics) {
+      incCounter('pacman_upstream_requests_total', { target, method, status: String(res.status) });
+      observeHistogram('pacman_upstream_latency_ms', elapsed, { target, method });
+    }
+    recordForwardedFaultIfTriggered(method, url.pathname, headers, res.status, res.ok, payload);
 
     return { ok: res.ok, status: res.status, payload };
   } catch (err) {
-    incCounter('pacman_upstream_requests_total', { target, method, status: 'error' });
-    observeHistogram('pacman_upstream_latency_ms', performance.now() - start, { target, method });
+    if (recordMetrics) {
+      incCounter('pacman_upstream_requests_total', { target, method, status: 'error' });
+      observeHistogram('pacman_upstream_latency_ms', performance.now() - start, { target, method });
+    }
     throw err;
   } finally {
     clearTimeout(timeout);

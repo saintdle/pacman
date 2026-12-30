@@ -39,7 +39,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
 
     <!-- Script -->
-    <script src="js/jquery-3.4.1.min.js" type="text/javascript"></script>
+    <script src="js/jquery-3.7.1.min.js" type="text/javascript"></script>
     <script src="js/jquery.hammer.min.js" type="text/javascript"></script>
     <script src="js/movement.js" type="text/javascript"></script>
 
@@ -134,49 +134,48 @@
         <h1>Instructions</h1>
         <div class="nomobile">
             <h2>Controls</h2>
-            <p>Use your arrow keys or [W,A,S,D] keys to navigate pacman.</p>
-            <p>To pause / resume the game press [SPACE] or [ESC] or just click into the game area.</p>
+            <p>Use your arrow keys or [W, A, S, D] to move Pac-Man.</p>
+            <p>Press [SPACE], press [ESC], or click the game area to pause or resume.</p>
         </div>
         <div class="mobile">
             <h2>Controls</h2>
-            <p>Use swipe gestures to navigate pacman.</p>
-            <p>Alternatively use the Arrow Buttons underneath the game area to navigate pacman.</p>
-            <p>To pause / resume the game, touch the game area once.</p>
+            <p>Swipe to move Pac-Man, or use the arrow buttons below the game area.</p>
+            <p>Tap the game area to pause or resume.</p>
         </div>
 
         <div>
             <h2>Ghosts</h2>
-            <p>Ghosts are creatures that hunt pacman and will kill him if they catch him.</p>
-            <p>Each ghost has its own target in chase mode and a corner target in scatter mode.</p>
-            <h3>Inky<img src="img/inky.svg" class="pull-right"></h3>
-            Inky leaves the ghost house after 30 pills from level 3 onward. His scatter target is the bottom right corner.
+            <p>Ghosts hunt Pac-Man and cost a life if they catch him. Each ghost has its own chase target and a corner target in scatter mode.</p>
+            <p>By default, ghosts leave the ghost house as you eat pills (unless <strong>Release all ghosts at level start</strong> is enabled in Settings):</p>
             <h3>Blinky <img src="img/blinky.svg" class="pull-right"></h3>
-            Blinky leaves the ghost house first. In chase mode he targets Pac-Man directly; his scatter target is the upper right corner.
+            <p>Blinky leaves the ghost house first on every level. In chase mode he targets Pac-Man directly; his scatter target is the upper right corner.</p>
             <h3>Pinky<img src="img/pinky.svg" class="pull-right"></h3>
-            In chase mode Pinky aims four fields ahead and four fields to Pac-Man's left. Her scatter target is the upper left corner.
+            <p>Pinky leaves the ghost house from level 1 onward. In chase mode she aims four tiles ahead and four tiles to Pac-Man's left; her scatter target is the upper left corner.</p>
+            <h3>Inky<img src="img/inky.svg" class="pull-right"></h3>
+            <p>From level 3 onward, Inky leaves the ghost house after 30 pills are eaten. His scatter target is the bottom right corner.</p>
             <h3>Clyde<img src="img/clyde.svg" class="pull-right"></h3>
-            Clyde waits until about two-thirds of the pills are eaten in the first three levels, then leaves the ghost house. His scatter target is the bottom left corner.
+            <p>From level 4 onward, Clyde leaves the ghost house after two-thirds of the pills are eaten. His scatter target is the bottom left corner.</p>
         </div>
 
         <div>
             <h2>Ghost moods</h2>
-            The ghosts have two different moods that change the way they act during the game.
+            <p>Ghosts switch between two moods during each level:</p>
             <h3>Scatter mood</h3>
-            <p>This is the default mood. Ghosts head toward their corner targets while the walls are blue.</p>
+            <p>The starting mood. Ghosts head toward their corner targets while the walls are blue.</p>
             <img id="scatter-instructions-image" src="img/instructions/instructions_scatter.svg" alt="Pac-Man ghosts in scatter mode">
             <h3>Chase mood</h3>
-            <p>From level 2 onward, ghosts switch between scatter and chase over time. In chase mode they pursue Pac-Man using their individual targets, and the walls turn red.</p>
+            <p>On Classic difficulty, ghosts switch between scatter and chase from level 2 onward (from level 1 on Hard and Insane). In chase mode they pursue Pac-Man and the walls turn red.</p>
             <img id="chase-instructions-image" src="img/instructions/instructions_chase.svg" alt="Pac-Man ghosts in chase mode">
         </div>
 
         <div>
             <h2>Items</h2>
             <h3>Pills</h3>
-            <p>The goal of every level is, to eat all the white pills without getting catched by the ghosts. One pill results in 10 points.</p>
-            <h3>Powerpills</h3>
-            <p id="powerpill-instructions">In every level there are 4 powerpills, which are a bit bigger than the regular ones. If Pac-Man eats those, he will get strong enough to eat the ghosts. You can see this indicated by the ghosts turning blue. One powerpill results in 50 points.</p>
+            <p>Eat all white pills to finish the level without getting caught by the ghosts. Each pill scores 10 points.</p>
+            <h3>Power pills</h3>
+            <p id="powerpill-instructions">Each level has 4 larger power pills worth 50 points each. Eating one turns the ghosts blue so Pac-Man can eat them for a short time.</p>
             <img id="powerpill-instructions-image" src="img/instructions/instructions_powerpill.svg" alt="Pac-Man powerpill effect">
-            <p id="ghost-instructions">Eating a ghost results in 100 points. The soul of the ghost will return to the ghost house before starting to chase Pac-Man again.</p>
+            <p id="ghost-instructions">Eating a blue ghost scores 100 points. Its eyes return to the ghost house before it starts chasing Pac-Man again.</p>
         </div>
 
     </div>
@@ -187,41 +186,63 @@
     <div class="button" id="back">&lt; back</div>
     <div>
         <h1>Settings</h1>
-        <p>The server is currently configured with a maximum level of
+        <p>The server maximum level is
            <strong><span id="server-max-level">…</span></strong>.
-           You can override this locally to play more or fewer levels, but
-           the server still validates high score submissions against its own
-           limit and will reject scores that exceed it.</p>
+           Local changes apply in this browser only; high scores above the
+           server limit are still rejected when submitted.</p>
         <p id="settings-locked-notice" style="display:none; color:#ffcc00;">
-           <strong>This server does not allow client config changes.</strong>
-           Settings are read-only.
+           <strong>This server locks gameplay settings.</strong>
+           Maximum levels and ghost options are read-only.
         </p>
         <form id="settings-form" onsubmit="return false;">
             <fieldset>
                 <legend>Gameplay <span class="settings-badge" id="max-level-lock-badge">Server controlled</span></legend>
-                <label>
-                    <input class="server-config-control" type="radio" name="maxLevelMode" value="server" checked>
-                    Use server default
-                </label><br>
-                <label>
-                    <input class="server-config-control" type="radio" name="maxLevelMode" value="custom">
-                    Custom:
-                    <input class="server-config-control" type="number" id="maxLevelCustom" min="1" max="999" value="10">
-                </label><br>
-                <label>
-                    <input class="server-config-control" type="radio" name="maxLevelMode" value="unlimited">
-                    Unlimited
-                </label>
+                <div class="settings-group" role="radiogroup" aria-labelledby="max-level-label">
+                    <p class="settings-group-label" id="max-level-label">Maximum levels</p>
+                    <label>
+                        <input class="server-config-control" type="radio" name="maxLevelMode" value="server" checked>
+                        Use server default (<span id="server-max-level-option">…</span>)
+                    </label><br>
+                    <label>
+                        <input class="server-config-control" type="radio" name="maxLevelMode" value="custom">
+                        Custom limit:
+                        <input class="server-config-control" type="number" id="maxLevelCustom" min="1" max="999" value="10" aria-label="Custom maximum levels">
+                        levels
+                    </label><br>
+                    <label>
+                        <input class="server-config-control" type="radio" name="maxLevelMode" value="unlimited">
+                        Unlimited levels
+                    </label>
+                </div>
+                <hr class="settings-divider">
+                <div class="settings-group">
+                    <p class="settings-group-label">Ghosts</p>
+                    <label for="ghostDifficulty">
+                        Difficulty:
+                        <select class="server-config-control" id="ghostDifficulty">
+                            <option value="classic">Classic</option>
+                            <option value="hard">Hard</option>
+                            <option value="insane">Insane</option>
+                        </select>
+                    </label>
+                    <p class="settings-hint">Classic uses standard speed and chase timing. Hard and Insane increase ghost speed, lengthen chase phases, and shorten blue frightened time.</p>
+                    <label>
+                        <input class="server-config-control" type="checkbox" id="ghostsReleaseAll">
+                        Release all ghosts at level start
+                    </label>
+                    <p class="settings-hint">When checked, all four ghosts leave the ghost house immediately instead of waiting for pills to be eaten.</p>
+                </div>
             </fieldset>
             <fieldset>
                 <legend>Theme <span class="settings-badge" id="ebee-mode-lock-badge">Server controlled</span></legend>
                 <p id="ebee-mode-locked-notice" style="display:none; color:#ffcc00;">
-                   This server controls eBee mode.
+                   This server locks eBee mode.
                 </p>
                 <label>
                     <input type="checkbox" id="ebeeMode">
                     eBee mode
                 </label>
+                <p class="settings-hint">Switches Pac-Man, ghosts, and power pills to the Cilium eBee theme.</p>
                 <div class="theme-preview" aria-hidden="true">
                     <div class="preview-ebee"><span></span></div>
                     <div class="preview-flower"><span></span></div>
@@ -247,14 +268,116 @@
     <div class="button" id="back">&lt; back</div>
     <div>
         <h1>Info</h1>
-        <p>Current Version: Kubernetes-ready refresh</p>
+        <p>Current Version: <strong id="info-app-version">dev</strong></p>
+        <p class="info-actions">
+            <span class="button" id="components-status">Components Status</span>
+        </p>
         <img src="img/8bit-ctf-bee.png" alt="8-bit eBee">
         <p>Pac-Man is open source, originally written by <a href="http://platzh1rsch.ch">platzh1rsch</a> as <a target="_blank" href="https://github.com/platzhersh/pacman-canvas">platzhersh/pacman-canvas</a>.</p>
         <p>The original Node.js app was later created by <a href="http://ivanfont.com">Ivan Font</a> at <a target="_blank" href="https://github.com/font/pacman">font/pacman</a>.</p>
         <p>This build of the app comes from <a target="_blank" href="https://github.com/saintdle/pacman">saintdle/pacman</a>.</p>
         <p id="kubernetes-usage-info" style="display: none;">Lightweight Kubernetes examples ship in this repo under <code>k8s/examples/</code>. An extended deployment with persistent storage and Cilium demos lives at <a target="_blank" href="https://github.com/saintdle/pacman-for-k8s">saintdle/pacman-for-k8s</a>.</p>
         <p>This version updates the app for modern Node.js, containers, Kubernetes config, score validation, and eBee mode.</p>
-        <p>
+    </div>
+</div>
+
+<!-- Components Status (sub-page of Info) -->
+<div class="content" id="status-content">
+    <div class="button" id="status-back">&lt; back to info</div>
+    <div>
+        <h1>Components Status</h1>
+        <div class="status-toolbar">
+            <span class="button" id="status-refresh">Refresh</span>
+            <label class="status-auto-label">
+                <input type="checkbox" id="status-auto-refresh" checked>
+                Auto-refresh (5s)
+            </label>
+            <span id="status-updated" class="status-meta">Loading…</span>
+        </div>
+        <p id="status-error" class="status-error" style="display: none;"></p>
+
+        <fieldset>
+            <legend>Deployment</legend>
+            <div class="status-overview-grid">
+                <div>
+                    <span class="status-field-label">Overall</span>
+                    <span id="status-overall-badge" class="status-badge status-badge-muted">LOADING</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Version</span>
+                    <span id="status-version">—</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Architecture</span>
+                    <span id="status-arch-mode">—</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Pod / Host</span>
+                    <span id="status-host">—</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Role</span>
+                    <span id="status-role">—</span>
+                </div>
+                <div>
+                    <span class="status-field-label">Uptime</span>
+                    <span id="status-uptime">—</span>
+                </div>
+            </div>
+            <p id="status-arch-description" class="status-hint"></p>
+        </fieldset>
+
+        <fieldset>
+            <legend>Services &amp; Dependencies</legend>
+            <div class="table-scroll">
+                <table id="status-components-table" class="status-table">
+                    <thead>
+                        <tr>
+                            <th>Component</th>
+                            <th>Role / Target</th>
+                            <th>Status</th>
+                            <th>Details</th>
+                            <th>Traffic</th>
+                        </tr>
+                    </thead>
+                    <tbody id="status-components-body">
+                        <tr><td colspan="5">Loading component status…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </fieldset>
+
+        <fieldset>
+            <legend>Latest Metrics</legend>
+            <div id="status-metrics-grid" class="status-metric-grid"></div>
+            <p class="status-hint">Pod metrics since startup (excluding health probes). Full Prometheus output is available at <code>/metrics</code>.</p>
+        </fieldset>
+
+        <fieldset>
+            <legend>Demo &amp; Fault Injection</legend>
+            <div class="status-demo-badges">
+                <span>Demo mode: <span id="status-demo-enabled" class="status-badge status-badge-muted">OFF</span></span>
+                <span id="status-fault-active-badge" class="status-badge status-badge-warn" style="display: none;">FAULT ACTIVE</span>
+                <span id="status-demo-probes" class="status-meta"></span>
+            </div>
+            <p id="status-fault-summary" class="status-hint"></p>
+            <p id="status-fault-bounds" class="status-hint"></p>
+            <div id="status-faults-empty" class="status-hint">No demo faults recorded since startup.</div>
+            <div id="status-faults-table-wrap" class="table-scroll" style="display: none;">
+                <table id="status-faults-table" class="status-table">
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Role</th>
+                            <th>Operation</th>
+                            <th>Delay</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="status-faults-body"></tbody>
+                </table>
+            </div>
+        </fieldset>
     </div>
 </div>
 

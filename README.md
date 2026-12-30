@@ -1,5 +1,9 @@
 # pacman
 
+<p align="center">
+  <img src="public/img/8bit-ctf-bee.png" alt="8-bit eBee holding a Pac-Man flag" width="220">
+</p>
+
 A Node.js / HTML5 canvas implementation of Pac-Man, originally by
 [platzh1rsch](https://github.com/platzhersh/pacman-canvas) and modified by
 [Ivan Font](https://github.com/font). This fork runs on Node.js 22 and Express
@@ -21,6 +25,16 @@ npm run dev        # in-memory DB, no extra services needed
 
 Open <http://localhost:8080> to play. High scores live for the lifetime of the
 process when `DB_TYPE=memory` (the default).
+
+## Screenshots
+
+| Classic Pac-Man | eBee mode |
+|---|---|
+| ![Classic Pac-Man gameplay](docs/images/gameplay-pacman.png) | ![eBee mode gameplay with flower ghosts and Cilium power pills](docs/images/gameplay-ebee.png) |
+
+| Settings | Info |
+|---|---|
+| ![Settings panel](docs/images/settings.png) | ![Info page](docs/images/info.png) |
 
 ## Releases
 
@@ -125,12 +139,12 @@ See [`.env.example`](.env.example) for the full set of variables.
 |--------|----------------------|---------------------------------------------------------------|
 | GET    | `/healthz`           | Liveness (no DB)                                              |
 | GET    | `/readyz`            | Readiness (DB healthcheck; optional upstream checks)          |
-| GET    | `/readyz/details`    | Readiness plus DB, upstream deps, and config details          |
+| GET    | `/readyz/details`    | Readiness, architecture, DB, upstream deps, metrics, and demo fault state |
 | GET    | `/version`           | Role, version, variant, commit, database, dependency map      |
 | GET    | `/metrics`           | Prometheus text metrics (requests, DB ops, upstream latency)  |
-| GET    | `/config`            | Client-visible config (`maxLevel`, eBee mode, override flags) |
+| GET    | `/config`            | Client-visible config (`maxLevel`, ghost settings, eBee mode, override flags) |
 | GET    | `/config/schema`     | Client-visible config fields and env mappings                 |
-| POST   | `/config`            | Validate/authorise a client config override                   |
+| POST   | `/config`            | Validate or authorize a client config override                |
 | GET    | `/highscores/list`   | High scores; accepts `page`, `pageSize`, and `includeSimulated` |
 | POST   | `/highscores`        | Submit a high score (validated, see below)                    |
 | GET    | `/user/id`           | Create ID (UUID on memory/Postgres; Mongo ObjectId); accepts `name` |
@@ -258,7 +272,8 @@ demo of trusting the server, not the client, for authoritative limits.
 ### Locking client-side overrides
 
 By default the Settings page is editable. Set
-`ALLOW_CLIENT_CONFIG_OVERRIDE=false` to lock it:
+`ALLOW_CLIENT_CONFIG_OVERRIDE=false` to lock all gameplay settings
+(`MAX_LEVEL`, `GHOSTS_RELEASE_ALL`, and `GHOST_DIFFICULTY`):
 
 ```bash
 ALLOW_CLIENT_CONFIG_OVERRIDE=false MAX_LEVEL=10 npm run dev
@@ -266,13 +281,44 @@ ALLOW_CLIENT_CONFIG_OVERRIDE=false MAX_LEVEL=10 npm run dev
 
 When locked:
 
-- `GET /config` includes `{"maxLevel":10,"allowClientOverride":false}`.
-- `POST /config` returns `403 {"error":"client gameplay config overrides are disabled on this server"}`.
-- The Settings page shows a notice (*"This server does not allow client config changes."*) and the maximum-level controls are disabled.
-- The Settings page ignores any saved local override while locked, so the client uses the server cap.
+- `GET /config` includes `"allowClientOverride":false` alongside the server values for `maxLevel`, `ghostsReleaseAll`, and `ghostDifficulty`.
+- `POST /config` returns `403 {"error":"client gameplay config overrides are disabled on this server"}` for any gameplay change.
+- The Settings page shows a notice (*"This server does not allow client config changes."*) and disables all gameplay controls.
+- The Settings page ignores saved local gameplay overrides while locked, so the client uses the server values.
 
-Use this setting in hosted demos or labs that require every player to share the
-server's level cap.
+When every player in a hosted demo or lab must share the same server gameplay
+rules, lock client overrides with this setting.
+
+### Ghost release and difficulty
+
+By default, Blinky and Pinky leave the ghost house immediately. Inky waits
+until level 3 after the player eats 30 pills. Clyde waits until level 4 after
+the player eats two-thirds of the pills. Two environment variables tune ghost
+behavior on the server:
+
+- `GHOSTS_RELEASE_ALL` (default `false`): set to `true` to release all four
+  ghosts from the ghost house immediately on every level.
+- `GHOST_DIFFICULTY` (default `classic`): select `classic`, `hard`, or
+  `insane` to set ghost speed, frightened duration, and scatter-chase timing.
+
+| Preset    | Ghost speed (px/frame) | Scatter frames | Chase frames | Frightened frames | Mode-switch min level |
+|-----------|------------------------|----------------|--------------|-------------------|-----------------------|
+| `classic` | 2                      | 200            | 650          | 240               | 2                     |
+| `hard`    | 2 (3 from level 5)     | 120            | 900          | 180               | 1                     |
+| `insane`  | 3 (5 from level 3)     | 60             | 1500         | 120               | 1                     |
+
+All preset speeds divide the 30-pixel tile size evenly so ghosts align cleanly
+at intersections. Pac-Man moves at 5 pixels per frame.
+
+```bash
+GHOSTS_RELEASE_ALL=true GHOST_DIFFICULTY=hard npm run dev
+```
+
+Players can override both settings locally in the **Settings** panel under
+**Gameplay**. Browsers store those overrides in `localStorage` under
+`pacman.ghostsReleaseAll` and `pacman.ghostDifficulty`, and validate changes
+through `POST /config`. Set `ALLOW_CLIENT_CONFIG_OVERRIDE=false` to make the
+server values read-only in the browser.
 
 ### eBee mode
 
@@ -315,53 +361,29 @@ maze and sprite rules.
 
 ### Kubernetes config examples
 
-Example ConfigMap and patch files live under [`k8s/examples`](k8s/examples):
+Example ConfigMap, deployment, and policy files live under
+[`k8s/examples`](k8s/examples):
 
-- [`configmap.yaml`](k8s/examples/configmap.yaml) sets `MAX_LEVEL`,
-  `ALLOW_CLIENT_CONFIG_OVERRIDE`, `EBEE_MODE`,
-  `ALLOW_CLIENT_EBEE_MODE_OVERRIDE`, `APP_VARIANT`, `APP_COLOR`, and
-  `DEMO_SECURITY_MODE`. `APP_VERSION` is intentionally omitted so the value
-  stamped into the image by the release workflow remains authoritative.
-- [`deployment-env-patch.yaml`](k8s/examples/deployment-env-patch.yaml)
-  wires those values into a Deployment via `envFrom`.
-- [`multi-role-deployment.yaml`](k8s/examples/multi-role-deployment.yaml)
-  deploys `pacman-web`, `pacman-score`, and `pacman-user` as separate
-  Deployments and Services, with the web role forwarding east-west
-  traffic to the score and user backends.
-- [`cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml) applies
-  Cilium L7 `CiliumNetworkPolicy` rules that restrict which HTTP methods
-  and paths each role can reach, including browser static assets and
-  `/internal/*` policy-friendly service paths.
-- [`prometheus-servicemonitor.yaml`](k8s/examples/prometheus-servicemonitor.yaml)
-  creates a Prometheus `ServiceMonitor` to scrape the `/metrics`
-  endpoint on all Pac-Man roles.
-- [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml)
-  adds Tetragon `TracingPolicy` resources for file-access and
-  process-exec tracing, triggered by the demo incident probe endpoints.
-- [`kustomization.yaml`](k8s/examples/kustomization.yaml) applies the base
-  ConfigMap and multi-role Deployment without requiring optional CRDs.
-- [`overlays/cilium`](k8s/examples/overlays/cilium),
-  [`overlays/prometheus`](k8s/examples/overlays/prometheus), and
-  [`overlays/tetragon`](k8s/examples/overlays/tetragon) apply optional
-  CRD-backed resources only when those controllers are installed.
-- [`helm-values.yaml`](k8s/examples/helm-values.yaml) preserves a historical
-  demo-values example for chart `0.7.17` and app image `0.7.16`. See
-  [`k8s/examples/README.md`](k8s/examples/README.md) for the verified
-  `0.7.20`/`0.7.17` reference install and Secret setup.
-- [`values-openshift.yaml`](k8s/examples/values-openshift.yaml) documents the
-  OpenShift override values for the chart (`openShift.enabled` and
-  `openShift.sccRoleBinding.create`). The complete values schema is in
-  [`charts/pacman/values.yaml`](charts/pacman/values.yaml) and
-  [`charts/pacman/README.md`](charts/pacman/README.md).
-- [`ebee-mode-rollout-patch.yaml`](k8s/examples/ebee-mode-rollout-patch.yaml)
-  flips eBee mode on and bumps a pod-template annotation to force a rollout.
+| File | Purpose |
+|---|---|
+| [`configmap.yaml`](k8s/examples/configmap.yaml) | Sets gameplay defaults (`MAX_LEVEL`, `ALLOW_CLIENT_CONFIG_OVERRIDE`, `GHOSTS_RELEASE_ALL`, `GHOST_DIFFICULTY`), eBee theme flags, variant metadata, and `DEMO_SECURITY_MODE`. Omits `APP_VERSION` so the image build value stays authoritative. |
+| [`deployment-env-patch.yaml`](k8s/examples/deployment-env-patch.yaml) | Wires ConfigMap values into a Deployment through `envFrom`. |
+| [`multi-role-deployment.yaml`](k8s/examples/multi-role-deployment.yaml) | Deploys `pacman-web`, `pacman-score`, and `pacman-user` as separate Deployments and Services, with the web role forwarding east-west traffic to the score and user backends. |
+| [`postgres-example.yaml`](k8s/examples/postgres-example.yaml) | Deploys Pac-Man with PostgreSQL, including a migration `Job`, `Secret`, `PersistentVolumeClaim`, and Postgres `Service`. |
+| [`cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml) | Applies Cilium L7 `CiliumNetworkPolicy` rules restricting which HTTP methods and paths each role can reach, including browser static assets, `/readyz/details`, and `/internal/*` paths. |
+| [`prometheus-servicemonitor.yaml`](k8s/examples/prometheus-servicemonitor.yaml) | Creates a Prometheus `ServiceMonitor` to scrape `/metrics` on all Pac-Man roles. |
+| [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml) | Adds Tetragon `TracingPolicyNamespaced` resources for file-access and process-exec tracing triggered by the demo incident probe endpoints. |
+| [`kustomization.yaml`](k8s/examples/kustomization.yaml) | Applies the base ConfigMap and multi-role Deployment without optional CRDs. When those controllers exist in the cluster, apply [`cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml), [`prometheus-servicemonitor.yaml`](k8s/examples/prometheus-servicemonitor.yaml), or [`tetragon-tracingpolicy.yaml`](k8s/examples/tetragon-tracingpolicy.yaml) directly with `kubectl apply -f`. |
+| [`helm-values.yaml`](k8s/examples/helm-values.yaml) | Preserves a historical demo-values example for chart `0.7.17` and app image `0.7.16`. See [`k8s/examples/README.md`](k8s/examples/README.md) for the verified `0.7.20`/`0.7.17` reference install and Secret setup. |
+| [`values-openshift.yaml`](k8s/examples/values-openshift.yaml) | Documents OpenShift override values for the chart (`openShift.enabled` and `openShift.sccRoleBinding.create`). The full schema lives in [`charts/pacman/values.yaml`](charts/pacman/values.yaml) and [`charts/pacman/README.md`](charts/pacman/README.md). |
+| [`ebee-mode-rollout-patch.yaml`](k8s/examples/ebee-mode-rollout-patch.yaml) | Flips eBee mode on and bumps a pod-template annotation to trigger a rollout. |
 
 ### Cilium demo runtime hooks
 
 The app can run as separate Kubernetes roles from one image for Cilium demos:
 
 ```bash
-APP_ROLE=web|score|user|config|topology|incident|grpc
+APP_ROLE=web|score|user|grpc
 ```
 
 When `SCORE_SERVICE_URL` or `USER_SERVICE_URL` is set on the `web` role, the
@@ -412,9 +434,47 @@ security probes use only the fixed synthetic file
 commands, or URLs. Demo controls return `403` without authorization, and
 gameplay is unaffected when controls are disabled.
 
+### Info and components status
+
+The in-game **Info** page displays the deployed `APP_VERSION` under
+**Current Version** and links to a **Components Status** sub-page backed by
+`GET /readyz/details`.
+
+**Components Status** supports manual refresh and a 5-second auto-refresh
+toggle. It adapts its service breakdown to the running topology:
+
+| Architecture | Description |
+|---|---|
+| `all-in-one` | A single service handles the browser UI, score API, user API, and database (`memory`, `mongo`, or `postgres`). |
+| `split-role` | The `web` role forwards both score and user API traffic to separate backend Services. |
+| `partial-split` | The `web` role forwards one backend (`score` or `user`) and serves the other locally. |
+| `role-service` | A standalone `score` or `user` backend instance handles its own API routes. |
+
+The sub-page reports four live panels from the responding pod:
+
+- **Deployment**: readiness state, deployed version, detected architecture,
+  pod or host name, role, and uptime.
+- **Services & Dependencies**: probe status, latency, and traffic totals for
+  the web frontend, configured upstream backends, and local database adapter.
+- **Latest Metrics**: pod HTTP response totals (`2xx`, `3xx`, `4xx`, and `5xx`,
+  excluding health probes) alongside gameplay traffic and upstream call counts,
+  including `403` L7 blocks and `5xx` errors. Full Prometheus output remains
+  available at `/metrics`.
+- **Demo & Fault Injection**: demo mode and probe flags, fault header bounds
+  (`x-demo-fault-delay-ms` accepts `0` to `10,000` ms, and
+  `x-demo-fault-status` accepts `500` to `599`), and the 10 most recent
+  observed faults (HTTP `5xx` and delay-only). The payload omits `DEMO_TOKEN`
+  and `DEMO_TOKEN_HEADER`.
+
+In [`k8s/examples/cilium-l7-policy.yaml`](k8s/examples/cilium-l7-policy.yaml),
+the `web` ingress policy allows `GET /readyz/details` so the sub-page loads
+under L7 enforcement.
+
+![Components Status page](docs/images/components-status.png)
+
 ### Synthetic user simulator
 
-The app image includes a dependency-free simulator that creates realistic
+The app image includes a user simulator that creates realistic
 frontend-style sessions. It fetches the browser shell, reads `/config` and
 `/location`, creates user IDs, posts user stats during simulated gameplay,
 refreshes highscores, and occasionally submits plausible scores.
@@ -460,7 +520,7 @@ in `test/movement.test.js` and pins the wall/teleport bug fixes documented in
 src/
   app.js              Express 5 app factory
   server.js           Boots adapter + http server, graceful shutdown
-  config/index.js     dotenv + zod validation
+  config/index.js     Node 22 env file loading + zod validation
   logger.js           pino logger
   metrics.js          Lightweight Prometheus metrics (no deps)
   db/
@@ -484,7 +544,7 @@ public/               Static game assets (served as-is)
 views/                Pug error template
 test/                 Tests
 k8s/examples/         Kubernetes, Cilium, Tetragon, and Prometheus manifests
-docker/Dockerfile     Multi-stage, Node 22 on Debian 13, distroless non-root, HEALTHCHECK
+docker/Dockerfile     Multi-stage, Node 22 on Debian 13, distroless non-root
 docker-compose.yml    memory / mongo / postgres profiles
 ```
 

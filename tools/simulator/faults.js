@@ -10,7 +10,7 @@ const STATIC_PAGE_PATHS = new Set([
   '/style.css',
   '/pacman-canvas.css',
   '/pacman-canvas.js',
-  '/js/jquery-3.4.1.min.js',
+  '/js/jquery-3.7.1.min.js',
   '/js/jquery.hammer.min.js',
 ]);
 

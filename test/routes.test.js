@@ -87,8 +87,10 @@ test('GET /readyz checks configured upstream readiness when enabled', async () =
     SCORE_SERVICE_URL: config.SCORE_SERVICE_URL,
   };
   const paths = [];
+  const connections = [];
   const upstream = http.createServer((req, res) => {
     paths.push(req.url);
+    connections.push(req.headers.connection);
     res.statusCode = 503;
     res.end('{"status":"not-ready"}');
   });
@@ -103,6 +105,7 @@ test('GET /readyz checks configured upstream readiness when enabled', async () =
     assert.equal(res.status, 503);
     assert.equal(res.body.status, 'not-ready');
     assert.deepEqual(paths, ['/readyz']);
+    assert.deepEqual(connections, ['close']);
   } finally {
     upstream.closeAllConnections();
     await new Promise((resolve) => upstream.close(resolve));
@@ -533,12 +536,86 @@ test('POST /user/stats returns a real 5xx (not a disguised 200) when the databas
   }
 });
 
-test('unknown route returns 500-or-better with our error template', async () => {
+test('unknown route returns 404 JSON error', async () => {
   const res = await request(app).get('/this-route-does-not-exist');
   assert.equal(res.status, 404);
+  assert.equal(res.body.status, 404);
+  assert.equal(typeof res.body.error, 'string');
 });
 
-test('GET /config exposes maxLevel from server config', async () => {
+test('GET /metrics groups # HELP and # TYPE directly above each metric family', async () => {
+  const res = await request(app).get('/metrics');
+  assert.equal(res.status, 200);
+  let activeFamily = null;
+  for (const line of res.text.split('\n')) {
+    if (!line) continue;
+    if (line.startsWith('# TYPE ')) {
+      activeFamily = line.split(' ')[2];
+    } else if (!line.startsWith('#')) {
+      const sampleName = line.slice(0, line.indexOf('{'));
+      assert.ok(
+        sampleName === activeFamily
+          || sampleName === `${activeFamily}_bucket`
+          || sampleName === `${activeFamily}_sum`
+          || sampleName === `${activeFamily}_count`,
+        `sample "${sampleName}" appeared under # TYPE "${activeFamily}"`,
+      );
+    }
+  }
+});
+
+test('POST /user/stats and /internal/user/stats preserve existing name, reject malformed bodies, and parse integers strictly', async () => {
+  const { id } = await db.createUser('PreservedPlayer');
+  const update = await request(app)
+    .post('/internal/user/stats')
+    .send({ userId: id, score: '250', level: '', lives: '3', elapsedTime: 'bad' });
+  assert.equal(update.status, 200);
+
+  const row = db.users.get(id);
+  assert.equal(row.name, 'PreservedPlayer');
+  assert.equal(row.score, 250);
+  assert.equal(row.level, null);
+  assert.equal(row.lives, 3);
+  assert.equal(row.elapsedTime, null);
+
+  const missingBody = await request(app).post('/user/stats').type('json').send(null);
+  assert.equal(missingBody.status, 400);
+});
+
+test('POST /highscores rejects scores above 32-bit INT_MAX even with MAX_LEVEL=unlimited', async () => {
+  const previous = config.MAX_LEVEL;
+  try {
+    config.MAX_LEVEL = 'unlimited';
+    const res = await request(app)
+      .post('/highscores')
+      .send({ name: 'OVERFLOW', score: 2_147_483_648, level: 1_000_000 });
+    assert.equal(res.status, 400);
+  } finally {
+    config.MAX_LEVEL = previous;
+  }
+});
+
+test('MemoryAdapter bounds storage growth and PostgresAdapter rejects non-UUID userId with 400', async () => {
+  const capped = new MemoryAdapter({ maxScores: 3, maxUsers: 2 });
+  for (let score of [10, 50, 20, 40]) await capped.insertScore({ name: 'P', score, level: 1 });
+  assert.equal(await capped.countScores(), 3);
+  assert.deepEqual((await capped.listTopScores(3)).map((r) => r.score), [50, 40, 20]);
+  assert.deepEqual((await capped.listTopScores(1, { offset: 1 })).map((r) => r.score), [40]);
+
+  await capped.createUser('u1');
+  await capped.createUser('u2');
+  await capped.createUser('u3');
+  assert.equal(capped.users.size, 2);
+
+  const { PostgresAdapter } = await import('../src/db/postgres.js');
+  const pg = new PostgresAdapter({}, { pool: { query: async () => { throw new Error('should not query'); } } });
+  await assert.rejects(
+    () => pg.updateUserStats('not-a-uuid', { score: 10 }),
+    (err) => err.status === 400,
+  );
+});
+
+test('GET /config exposes maxLevel and liveStatsMaxAgeSeconds from server config', async () => {
   const res = await request(app).get('/config');
   assert.equal(res.status, 200);
   // Default MAX_LEVEL in src/config/index.js is 10 when the env var is not set.
@@ -547,16 +624,23 @@ test('GET /config exposes maxLevel from server config', async () => {
     'maxLevel must be a positive integer or "unlimited"',
   );
   assert.equal(typeof res.body.allowClientOverride, 'boolean');
+  assert.equal(res.body.ghostsReleaseAll, false);
+  assert.equal(res.body.ghostDifficulty, 'classic');
   assert.equal(typeof res.body.ebeeMode, 'boolean');
   assert.equal(typeof res.body.allowEbeeModeOverride, 'boolean');
+  assert.equal(typeof res.body.liveStatsMaxAgeSeconds, 'number');
 });
 
 test('GET /config/schema describes client-visible config fields', async () => {
   const res = await request(app).get('/config/schema');
   assert.equal(res.status, 200);
   assert.equal(res.body.fields.maxLevel.env, 'MAX_LEVEL');
+  assert.equal(res.body.fields.ghostsReleaseAll.env, 'GHOSTS_RELEASE_ALL');
+  assert.equal(res.body.fields.ghostDifficulty.env, 'GHOST_DIFFICULTY');
   assert.equal(res.body.fields.ebeeMode.env, 'EBEE_MODE');
   assert.equal(res.body.config.maxLevel, 10);
+  assert.equal(res.body.config.ghostsReleaseAll, false);
+  assert.equal(res.body.config.ghostDifficulty, 'classic');
 });
 
 test('POST /config accepts a valid maxLevel when overrides are allowed', async () => {
@@ -595,3 +679,48 @@ test('POST /config rejects an invalid eBee mode override', async () => {
     .send({ ebeeMode: 'banana' });
   assert.equal(res.status, 400);
 });
+
+test('POST /config accepts valid ghost release and difficulty overrides when allowed', async () => {
+  const res = await request(app)
+    .post('/config')
+    .type('form')
+    .send({ ghostsReleaseAll: 'true', ghostDifficulty: 'INSANE' });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.rs, 'success');
+  assert.equal(res.body.ghostsReleaseAll, true);
+  assert.equal(res.body.ghostDifficulty, 'insane');
+});
+
+test('POST /config rejects invalid ghost release or difficulty values', async () => {
+  const badRelease = await request(app)
+    .post('/config')
+    .type('form')
+    .send({ ghostsReleaseAll: 'maybe' });
+  assert.equal(badRelease.status, 400);
+
+  const badDifficulty = await request(app)
+    .post('/config')
+    .type('form')
+    .send({ ghostDifficulty: 'nightmare' });
+  assert.equal(badDifficulty.status, 400);
+});
+
+test('GET /readyz/details returns architecture, metrics summary, and demo fault metadata without exposing secrets', async () => {
+  await request(app).get('/highscores/list');
+  const res = await request(app).get('/readyz/details');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.status, 'ready');
+  assert.equal(res.body.version, 'dev');
+  assert.equal(typeof res.body.host, 'string');
+  assert.ok(res.body.host.length > 0);
+  assert.equal(typeof res.body.uptimeSeconds, 'number');
+  assert.equal(res.body.architecture.mode, 'all-in-one');
+  assert.ok(res.body.metrics.http.total >= 1);
+  assert.ok(res.body.metrics.gameplay.scoreReads >= 1);
+  assert.deepEqual(res.body.demo.faultBounds.delayMs, { min: 0, max: 10000 });
+  assert.deepEqual(res.body.demo.faultBounds.status, { min: 500, max: 599 });
+  assert.equal('token' in res.body.demo, false);
+  assert.equal('tokenHeader' in res.body.demo, false);
+  assert.equal('DEMO_TOKEN' in res.body.demo, false);
+});
+

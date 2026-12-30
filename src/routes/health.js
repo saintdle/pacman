@@ -1,29 +1,59 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import { config } from '../config/index.js';
-import { requestJson } from '../services/http-client.js';
+import { requestJson, upstreamTarget } from '../services/http-client.js';
+import { getMetricsSummary } from '../metrics.js';
+import { FAULT_BOUNDS, getDemoFaultSummary } from '../middleware/demo-fault.js';
 
 const READINESS_PROBE_HEADER = 'x-pacman-readiness-path';
 const READINESS_NODE_ID = randomUUID();
-const UPSTREAM_PROBE_TIMEOUT_MS = 750;
+const UPSTREAM_PROBE_TIMEOUT_MS = 1500;
 const UPSTREAMS = [
   ['score', 'SCORE_SERVICE_URL'],
   ['user', 'USER_SERVICE_URL'],
-  ['config', 'CONFIG_SERVICE_URL'],
-  ['topology', 'TOPOLOGY_SERVICE_URL'],
 ];
+
+function describeArchitecture(role, dbType, upstreams) {
+  const upstreamNames = Object.keys(upstreams);
+  if (role === 'web' && upstreamNames.length > 0) {
+    const delegated = upstreamNames.join(' and ');
+    const fullSplit = upstreamNames.includes('score') && upstreamNames.includes('user');
+    return {
+      mode: fullSplit ? 'split-role' : 'partial-split',
+      description: fullSplit
+        ? 'Web frontend proxies score and user API traffic to separate backend services.'
+        : `Web frontend proxies ${delegated} API traffic to backend services and handles remaining routes locally (${dbType}).`,
+    };
+  }
+  if (role === 'web') {
+    return {
+      mode: 'all-in-one',
+      description: `Single web service serving the UI, API, and ${dbType} persistence directly.`,
+    };
+  }
+  return {
+    mode: 'role-service',
+    description: `Dedicated ${role} backend service backed by ${dbType}.`,
+  };
+}
 
 async function probeUpstream(url, probePath) {
   if (!url) return null;
   const start = performance.now();
+  const target = upstreamTarget(url);
   try {
     const { ok, status } = await requestJson(url, '/readyz', {
-      headers: { [READINESS_PROBE_HEADER]: probePath.join(',') },
+      headers: {
+        connection: 'close',
+        [READINESS_PROBE_HEADER]: probePath.join(','),
+      },
       timeoutMs: UPSTREAM_PROBE_TIMEOUT_MS,
+      recordMetrics: false,
     });
-    return { url, healthy: ok, status, latencyMs: Math.round(performance.now() - start) };
+    return { url, target, healthy: ok, status, latencyMs: Math.round(performance.now() - start) };
   } catch {
-    return { url, healthy: false, status: 'unreachable', latencyMs: Math.round(performance.now() - start) };
+    return { url, target, healthy: false, status: 'unreachable', latencyMs: Math.round(performance.now() - start) };
   }
 }
 
@@ -75,13 +105,28 @@ export function healthRouter() {
       role: config.APP_ROLE,
       version: config.APP_VERSION,
       variant: config.APP_VARIANT,
+      commit: config.COMMIT_SHA,
+      builtAt: config.BUILD_DATE,
+      host: process.env.HOSTNAME || os.hostname(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      architecture: describeArchitecture(config.APP_ROLE, config.DB_TYPE, upstreams),
       database: { type: config.DB_TYPE, healthy: ok },
       upstreams,
       config: {
         maxLevel: config.MAX_LEVEL,
         allowClientOverride: config.ALLOW_CLIENT_CONFIG_OVERRIDE,
+        ghostsReleaseAll: config.GHOSTS_RELEASE_ALL,
+        ghostDifficulty: config.GHOST_DIFFICULTY,
         ebeeMode: config.EBEE_MODE,
         allowEbeeModeOverride: config.ALLOW_CLIENT_EBEE_MODE_OVERRIDE,
+      },
+      metrics: getMetricsSummary(),
+      demo: {
+        enabled: config.DEMO_SECURITY_MODE,
+        fileProbeEnabled: config.DEMO_FILE_PROBE_ENABLED,
+        execProbeEnabled: config.DEMO_EXEC_PROBE_ENABLED,
+        faultBounds: FAULT_BOUNDS,
+        faults: getDemoFaultSummary(),
       },
     });
   });

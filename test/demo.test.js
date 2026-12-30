@@ -36,6 +36,18 @@ describe('demo metadata and incident routes', () => {
     assert.equal(res.body.variant, 'canary');
   });
 
+  test('GET /demo/status hides tokenHeader when unauthorized and reports accurate authorized status', async () => {
+    const unauth = await request(app).get('/demo/status');
+    assert.equal(unauth.status, 200);
+    assert.equal(unauth.body.authorized, false);
+    assert.equal(unauth.body.tokenHeader, undefined);
+
+    const auth = await request(app).get('/demo/status').set('x-demo-token', 'secret-demo');
+    assert.equal(auth.status, 200);
+    assert.equal(auth.body.authorized, true);
+    assert.equal(auth.body.tokenHeader, 'x-demo-token');
+  });
+
   test('POST /demo/incidents is blocked without the demo token', async () => {
     const res = await request(app).post('/demo/incidents').send({ type: 'test' });
     assert.equal(res.status, 403);

@@ -48,9 +48,16 @@ body {
     }
 #menu-buttons .button { background: rgba(0,0,0,0.4); }
 #menu-buttons .button:hover, .button:hover {    background: rgba(255,255,255,0.2); }
-.button#back {
+.button#back,
+.button#status-back {
     position: relative;
     top: -25px;
+    display: inline-block;
+}
+.info-actions {
+    margin: 14px 0 18px;
+}
+.info-actions .button {
     display: inline-block;
 }
 .button#score-submit {
@@ -78,6 +85,38 @@ input[type="text"]:hover, input[type="text"]:focus, input[type="password"]:hover
 }
 #settings-content label {
     line-height: 2;
+}
+#settings-content .settings-group-label {
+    color: #7fe7ff;
+    font-size: 13px;
+    margin: 4px 0 10px 0;
+}
+#settings-content .settings-hint {
+    color: rgba(255,255,255,0.78);
+    font-size: 10px;
+    line-height: 1.8;
+    margin: 4px 0 12px 0;
+}
+#settings-content #maxLevelCustom {
+    width: 68px;
+}
+#settings-content .settings-divider {
+    border: 0;
+    border-top: 1px solid rgba(255,255,255,0.25);
+    margin: 12px 0;
+}
+#settings-content select,
+#settings-content input[type="number"] {
+    background: #111;
+    border: 1px solid rgba(255,255,255,0.5);
+    color: #fff;
+    font-family: 'Press Start 2P', cursive;
+    font-size: 11px;
+    padding: 4px 6px;
+}
+#settings-content select:disabled,
+#settings-content input[type="number"]:disabled {
+    opacity: 0.5;
 }
 .settings-badge {
     display: none;
@@ -186,6 +225,140 @@ tr:hover {
 #highscore-table { width: 100%; min-width: 700px; text-align: center;}
 #livestats-content { max-width: 1024px; }
 #livestats-table { width: 100%; min-width: 1080px; text-align: center;}
+#status-content { max-width: 920px; box-sizing: border-box; }
+#status-content fieldset {
+    border: 1px solid rgba(255,255,255,0.5);
+    margin: 14px 0;
+    padding: 12px;
+}
+#status-content legend {
+    color: #ffcc00;
+    padding: 0 6px;
+    font-size: 12px;
+}
+.status-toolbar {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin: 10px 0 14px;
+}
+.status-toolbar .button {
+    display: inline-block;
+    font-size: 11px;
+    padding: 6px 10px;
+}
+.status-auto-label {
+    cursor: pointer;
+    font-size: 10px;
+    line-height: 1.6;
+}
+.status-meta {
+    color: rgba(255,255,255,0.75);
+    font-size: 10px;
+    line-height: 1.6;
+}
+.status-hint {
+    color: rgba(255,255,255,0.82);
+    font-size: 10px;
+    line-height: 1.8;
+    margin: 8px 0 0;
+}
+.status-error {
+    background: rgba(200,10,10,0.25);
+    border: 1px solid #ff5c5c;
+    color: #ffb3b3;
+    font-size: 10px;
+    line-height: 1.7;
+    padding: 8px 10px;
+}
+.status-overview-grid {
+    display: grid;
+    gap: 12px 16px;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    font-size: 10px;
+    line-height: 1.7;
+}
+.status-field-label {
+    color: #7fe7ff;
+    display: block;
+    font-size: 9px;
+    margin-bottom: 4px;
+    text-transform: uppercase;
+}
+.status-badge {
+    border: 1px solid currentColor;
+    display: inline-block;
+    font-size: 9px;
+    padding: 2px 6px;
+    text-transform: uppercase;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+.status-badge-ok { color: #4dff88; background: rgba(77,255,136,0.12); }
+.status-badge-bad { color: #ff5c5c; background: rgba(255,92,92,0.16); }
+.status-badge-warn { color: #ffcc00; background: rgba(255,204,0,0.14); }
+.status-badge-muted { color: #bbbbbb; background: rgba(255,255,255,0.08); }
+.status-table {
+    border-collapse: collapse;
+    font-size: 10px;
+    line-height: 1.6;
+    min-width: 660px;
+    text-align: left;
+    width: 100%;
+}
+.status-table th {
+    color: #7fe7ff;
+    font-size: 9px;
+    height: auto;
+    padding: 8px;
+    text-align: left;
+}
+.status-table td {
+    border: 1px solid rgba(255,255,255,0.35);
+    padding: 8px;
+    vertical-align: top;
+    word-break: break-word;
+}
+.status-metric-grid {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#status-faults-table-wrap {
+    margin-top: 12px;
+}
+.status-metric-card {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.3);
+    padding: 10px;
+}
+.status-metric-title {
+    color: #7fe7ff;
+    font-size: 9px;
+    line-height: 1.5;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+}
+.status-metric-value {
+    color: #fff;
+    font-size: 15px;
+    line-height: 1.4;
+    margin-bottom: 6px;
+}
+.status-metric-sub {
+    color: rgba(255,255,255,0.78);
+    font-size: 9px;
+    line-height: 1.7;
+}
+.status-demo-badges {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    font-size: 10px;
+    gap: 10px 14px;
+    line-height: 1.6;
+}
 #rank {}
 #playername {}
 #cloudprovider {}
@@ -327,7 +500,9 @@ audio {display: block; }
     .content { max-width: none; }
     #menu-buttons .button { background: rgba(255,255,255,0.1); }
     .button:hover { background: rgba(255,255,255,0.3); }
-    .button#back { top: 0; }
+    .button#back,
+    .button#status-back { top: 0; }
+    .status-metric-grid { grid-template-columns: 1fr; }
 }
 
 @media screen and (max-width: 400px) {

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { rateLimit } from 'express-rate-limit';
 import { config } from '../config/index.js';
-import { requireDemoAccess } from '../demo/guard.js';
+import { demoAuthorized, requireDemoAccess } from '../demo/guard.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -40,10 +40,11 @@ export function demoRouter() {
   }));
 
   router.get('/status', (req, res) => {
+    const authorized = demoAuthorized(req);
     res.json({
       demoSecurityMode: config.DEMO_SECURITY_MODE,
-      tokenHeader: config.DEMO_TOKEN_HEADER,
-      authorized: req.headers[config.DEMO_TOKEN_HEADER.toLowerCase()] === config.DEMO_TOKEN,
+      ...(authorized ? { tokenHeader: config.DEMO_TOKEN_HEADER } : {}),
+      authorized,
       role: config.APP_ROLE,
       version: config.APP_VERSION,
       variant: config.APP_VARIANT,

@@ -28,6 +28,8 @@ spec:
           rules:
             http:
               - method: GET
+                path: ^/readyz$
+              - method: GET
                 path: ^/internal/score/read(\?.*)?$
               {{- if not .Values.ciliumNetworkPolicy.denyScoreWrites }}
               - method: POST

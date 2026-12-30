@@ -52,6 +52,7 @@ async function main() {
       clearTimeout(forceExit);
       process.exit(0);
     });
+    server.closeIdleConnections?.();
   }
 
   process.on('SIGINT', () => shutdown('SIGINT'));

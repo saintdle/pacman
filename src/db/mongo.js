@@ -71,12 +71,18 @@ export class MongoAdapter extends DatabaseAdapter {
     }
   }
 
-  async listTopScores(limit = 10, { includeSimulated = true } = {}) {
+  async countScores({ includeSimulated = true } = {}) {
+    const filter = includeSimulated ? {} : { $or: [{ name: { $exists: false } }, { name: { $not: /^sim\d+$/i } }] };
+    return this.db.collection('highscore').countDocuments(filter);
+  }
+
+  async listTopScores(limit = 10, { includeSimulated = true, offset = 0 } = {}) {
     const filter = includeSimulated ? {} : { $or: [{ name: { $exists: false } }, { name: { $not: /^sim\d+$/i } }] };
     const docs = await this.db
       .collection('highscore')
       .find(filter, { projection: { _id: 0, name: 1, cloud: 1, zone: 1, host: 1, score: 1 } })
       .sort({ score: -1 })
+      .skip(offset)
       .limit(limit)
       .toArray();
     return docs;
@@ -85,14 +91,14 @@ export class MongoAdapter extends DatabaseAdapter {
   async insertScore(record) {
     const doc = { ...record, date: record.date ?? new Date().toISOString() };
     await this.db.collection('highscore').insertOne(doc, {
-      writeConcern: { w: 'majority', j: true, wtimeout: 10000 },
+      writeConcern: { w: 'majority', j: true, wtimeoutMS: 10000 },
     });
   }
 
   async createUser(name) {
     const result = await this.db
       .collection('userstats')
-      .insertOne({ name: name ?? null, date: new Date().toISOString() }, { writeConcern: { w: 'majority', j: true, wtimeout: 10000 } });
+      .insertOne({ name: name ?? null, date: new Date().toISOString() }, { writeConcern: { w: 'majority', j: true, wtimeoutMS: 10000 } });
     return { id: result.insertedId.toString() };
   }
 
@@ -104,13 +110,16 @@ export class MongoAdapter extends DatabaseAdapter {
       // Allow non-ObjectId ids (e.g. UUID strings from a Postgres-backed deployment migrating in).
       _id = id;
     }
+    const { name, ...rest } = patch;
+    const update = {
+      $set: { ...rest, date: new Date().toISOString(), ...(name != null ? { name } : {}) },
+      $inc: { updateCounter: 1 },
+    };
+    if (name == null) update.$setOnInsert = { name: null };
     await this.db.collection('userstats').updateOne(
       { _id },
-      {
-        $set: { ...patch, date: new Date().toISOString() },
-        $inc: { updateCounter: 1 },
-      },
-      { upsert: true, writeConcern: { w: 'majority', j: true, wtimeout: 10000 } },
+      update,
+      { upsert: true, writeConcern: { w: 'majority', j: true, wtimeoutMS: 10000 } },
     );
   }
 

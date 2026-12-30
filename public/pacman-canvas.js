@@ -22,6 +22,8 @@ const POWERPILL_POINTS = 50;
 const GHOST_POINTS = 100;
 const HIGHSCORE_ENABLED = true;
 const MAX_LEVEL_STORAGE_KEY = 'pacman.maxLevel';
+const GHOSTS_RELEASE_ALL_STORAGE_KEY = 'pacman.ghostsReleaseAll';
+const GHOST_DIFFICULTY_STORAGE_KEY = 'pacman.ghostDifficulty';
 const EBEE_MODE_STORAGE_KEY = 'pacman.ebeeMode';
 const CILIUM_LOGO_SRC = 'img/cilium-light.svg';
 const KUBERNETES_LOGO_SRC = 'img/kubernetes.svg';
@@ -152,11 +154,11 @@ function geronimo() {
             url: "location/metadata",
             timeout: 30000, // wait no more than 30 seconds
             success: function(msg){
-                $(".cloudprovider").append("<b>" + msg['cloud'] + "</b>");
+                $(".cloudprovider").append("<b>" + escapeHtml(msg['cloud']) + "</b>");
                 game.cloudProvider = msg['cloud'];
-                $(".zone").append("<b>" + msg['zone'] + "</b>");
+                $(".zone").append("<b>" + escapeHtml(msg['zone']) + "</b>");
                 game.zone = msg['zone'];
-                $(".host").append("<b>" + msg['host'] + "</b>");
+                $(".host").append("<b>" + escapeHtml(msg['host']) + "</b>");
                 game.host = msg['host'];
                 updateKubernetesUsageInfo();
             },
@@ -273,10 +275,67 @@ function geronimo() {
 
     function writeEbeeMode(enabled) {
         try {
-            window.localStorage.setItem(EBEE_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+            if (enabled === null || enabled === undefined) {
+                window.localStorage.removeItem(EBEE_MODE_STORAGE_KEY);
+            } else {
+                window.localStorage.setItem(EBEE_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+            }
         } catch (e) {
             console.warn('localStorage unavailable, eBee mode will not persist', e);
         }
+    }
+
+    function readGhostsReleaseAllOverride() {
+        try {
+            var raw = window.localStorage && window.localStorage.getItem(GHOSTS_RELEASE_ALL_STORAGE_KEY);
+            if (raw === 'true') return true;
+            if (raw === 'false') return false;
+            return null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeGhostsReleaseAllOverride(value) {
+        try {
+            if (value === null || value === undefined) {
+                window.localStorage.removeItem(GHOSTS_RELEASE_ALL_STORAGE_KEY);
+            } else {
+                window.localStorage.setItem(GHOSTS_RELEASE_ALL_STORAGE_KEY, value ? 'true' : 'false');
+            }
+        } catch (e) {
+            console.warn('localStorage unavailable, ghost release setting will not persist', e);
+        }
+    }
+
+    function readGhostDifficultyOverride() {
+        try {
+            var raw = window.localStorage && window.localStorage.getItem(GHOST_DIFFICULTY_STORAGE_KEY);
+            if (raw === 'classic' || raw === 'hard' || raw === 'insane') return raw;
+            return null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeGhostDifficultyOverride(value) {
+        try {
+            if (value === null || value === undefined) {
+                window.localStorage.removeItem(GHOST_DIFFICULTY_STORAGE_KEY);
+            } else {
+                window.localStorage.setItem(GHOST_DIFFICULTY_STORAGE_KEY, String(value));
+            }
+        } catch (e) {
+            console.warn('localStorage unavailable, ghost difficulty will not persist', e);
+        }
+    }
+
+    function applyGhostConfig() {
+        var releaseOverride = game.allowClientOverride ? readGhostsReleaseAllOverride() : null;
+        var difficultyOverride = game.allowClientOverride ? readGhostDifficultyOverride() : null;
+        game.ghostsReleaseAll = (releaseOverride !== null) ? releaseOverride : game.serverGhostsReleaseAll;
+        game.ghostDifficulty = (difficultyOverride !== null) ? difficultyOverride : game.serverGhostDifficulty;
+        game.applyGhostSettings();
     }
 
     function applyEbeeMode() {
@@ -301,11 +360,11 @@ function geronimo() {
             .attr('src', 'img/instructions/instructions_' + theme + 'powerpill.svg')
             .attr('alt', 'Powerpill effect on ' + playerName + ' and the ghosts');
         if (game.ebeeMode) {
-            $('#powerpill-instructions').text('In every level there are 4 Cilium power pills, shown with the Cilium logo. If eBee collects one, the flowers turn blue and can be picked for 100 points while the effect lasts. One Cilium power pill results in 50 points.');
-            $('#ghost-instructions').text('Picking a blue flower results in 100 points. Its returning eyes travel back to the flower house before it starts chasing eBee again.');
+            $('#powerpill-instructions').text('Each level has 4 Cilium power pills worth 50 points each. Collecting one turns the flowers blue so eBee can pick them for 100 points while the effect lasts.');
+            $('#ghost-instructions').text('Picking a blue flower scores 100 points. Its eyes return to the flower house before it starts chasing eBee again.');
         } else {
-            $('#powerpill-instructions').text('In every level there are 4 powerpills, which are a bit bigger than the regular ones. If Pac-Man eats those, he will get strong enough to eat the ghosts. You can see this indicated by the ghosts turning blue. One powerpill results in 50 points.');
-            $('#ghost-instructions').text('Eating a ghost results in 100 points. The soul of the ghost will return to the ghost house before starting to chase Pac-Man again.');
+            $('#powerpill-instructions').text('Each level has 4 larger power pills worth 50 points each. Eating one turns the ghosts blue so Pac-Man can eat them for a short time.');
+            $('#ghost-instructions').text('Eating a blue ghost scores 100 points. Its eyes return to the ghost house before it starts chasing Pac-Man again.');
         }
     }
 
@@ -331,6 +390,12 @@ function geronimo() {
                 if (msg && typeof msg.allowClientOverride === 'boolean') {
                     game.allowClientOverride = msg.allowClientOverride;
                 }
+                if (msg && typeof msg.ghostsReleaseAll === 'boolean') {
+                    game.serverGhostsReleaseAll = msg.ghostsReleaseAll;
+                }
+                if (msg && typeof msg.ghostDifficulty === 'string') {
+                    game.serverGhostDifficulty = msg.ghostDifficulty;
+                }
                 if (msg && typeof msg.ebeeMode === 'boolean') {
                     game.serverEbeeMode = msg.ebeeMode;
                 }
@@ -350,6 +415,8 @@ function geronimo() {
                 }
                 applyEbeeMode();
                 applyMaxLevel();
+                applyGhostConfig();
+                renderInfoPage();
                 if ($('#settings-content').is(':visible')) {
                     renderSettingsForm();
                 }
@@ -360,11 +427,360 @@ function geronimo() {
         });
     }
 
+    function formatAppVersion(version, variant, commit) {
+        var text = version || 'dev';
+        if (variant && variant !== 'stable') {
+            text += ' (' + variant + ')';
+        }
+        if (commit && commit !== 'unknown') {
+            text += ' [' + String(commit).slice(0, 7) + ']';
+        }
+        return text;
+    }
+
+    function renderInfoPage() {
+        $('#info-app-version').text(formatAppVersion(game.appVersion, game.appVariant));
+    }
+
+    var statusRefreshTimer = null;
+    var statusFetchInFlight = false;
+
+    function stopStatusRefresh() {
+        if (statusRefreshTimer) {
+            clearInterval(statusRefreshTimer);
+            statusRefreshTimer = null;
+        }
+    }
+
+    function syncStatusAutoRefresh() {
+        stopStatusRefresh();
+        if ($('#status-content').is(':visible') && $('#status-auto-refresh').is(':checked')) {
+            statusRefreshTimer = setInterval(fetchComponentsStatus, 5000);
+        }
+    }
+
+    function formatUptime(seconds) {
+        if (typeof seconds !== 'number' || !isFinite(seconds) || seconds < 0) return '—';
+        var s = Math.floor(seconds);
+        var d = Math.floor(s / 86400);
+        var h = Math.floor((s % 86400) / 3600);
+        var m = Math.floor((s % 3600) / 60);
+        var rem = s % 60;
+        if (d > 0) return d + 'd ' + h + 'h ' + m + 'm';
+        if (h > 0) return h + 'h ' + m + 'm';
+        if (m > 0) return m + 'm ' + rem + 's';
+        return rem + 's';
+    }
+
+    function formatArchitectureMode(mode) {
+        var labels = {
+            'all-in-one': 'All-in-one',
+            'split-role': 'Split-role',
+            'partial-split': 'Partial split',
+            'role-service': 'Role service'
+        };
+        return labels[mode] || mode || 'Unknown';
+    }
+
+    function formatShortTime(iso) {
+        if (!iso) return '—';
+        var dt = new Date(iso);
+        if (isNaN(dt.getTime())) return String(iso);
+        return dt.toLocaleTimeString();
+    }
+
+    function setBadge($el, text, variant) {
+        $el.text(text)
+            .removeClass('status-badge-ok status-badge-bad status-badge-warn status-badge-muted')
+            .addClass('status-badge-' + variant);
+    }
+
+    function makeBadgeNode(text, variant) {
+        var span = document.createElement('span');
+        span.className = 'status-badge status-badge-' + variant;
+        span.textContent = text;
+        return span;
+    }
+
+    function makeTextCell(text) {
+        var td = document.createElement('td');
+        td.textContent = text;
+        return td;
+    }
+
+    function formatUpstreamTraffic(stats) {
+        if (!stats || !stats.requests) return 'No API calls yet';
+        var parts = [stats.requests + ' req'];
+        if (stats.status403) parts.push(stats.status403 + ' blocked (403)');
+        if (stats.status5xx) parts.push(stats.status5xx + ' 5xx');
+        if (stats.errors) parts.push(stats.errors + ' err');
+        if (stats.avgLatencyMs !== null && stats.avgLatencyMs !== undefined) {
+            parts.push('avg ' + stats.avgLatencyMs + ' ms');
+        }
+        return parts.join(' · ');
+    }
+
+    function renderComponentsStatus(data) {
+        var ready = data.status === 'ready';
+        setBadge($('#status-overall-badge'), ready ? 'READY' : 'DEGRADED', ready ? 'ok' : 'bad');
+
+        if (data.version) game.appVersion = data.version;
+        if (data.variant) game.appVariant = data.variant;
+        renderInfoPage();
+
+        $('#status-version').text(formatAppVersion(data.version, data.variant, data.commit));
+        $('#status-arch-mode').text(formatArchitectureMode(data.architecture && data.architecture.mode));
+        $('#status-arch-description').text((data.architecture && data.architecture.description) || '');
+        $('#status-host').text(data.host || '—');
+        $('#status-role').text(data.role || '—');
+        $('#status-uptime').text(formatUptime(data.uptimeSeconds));
+
+        var metrics = data.metrics || {};
+        var http = metrics.http || { total: 0, status2xx: 0, status3xx: 0, status4xx: 0, status5xx: 0, avgDurationMs: null };
+        var gameplay = metrics.gameplay || {
+            scoreReads: 0, scoreWrites: 0, userSessions: 0, userStatReads: 0, userStatWrites: 0, dbOperations: 0
+        };
+        var upstreamMetrics = metrics.upstreams || {};
+        var upstreams = data.upstreams || {};
+        var upstreamEntries = Object.keys(upstreams);
+        var fullSplit = data.architecture && data.architecture.mode === 'split-role';
+
+        var tbody = document.getElementById('status-components-body');
+        tbody.textContent = '';
+
+        function appendComponentRow(name, target, badgeText, badgeVariant, details, traffic) {
+            var tr = document.createElement('tr');
+            tr.appendChild(makeTextCell(name));
+            tr.appendChild(makeTextCell(target));
+            var statusTd = document.createElement('td');
+            statusTd.appendChild(makeBadgeNode(badgeText, badgeVariant));
+            tr.appendChild(statusTd);
+            tr.appendChild(makeTextCell(details));
+            tr.appendChild(makeTextCell(traffic));
+            tbody.appendChild(tr);
+        }
+
+        var roleName = data.role === 'web'
+            ? 'Web frontend'
+            : ((data.role || 'App') + ' service');
+        var selfTraffic = http.total + ' req'
+            + (http.status5xx ? ' · ' + http.status5xx + ' 5xx' : '')
+            + (http.avgDurationMs !== null ? ' · avg ' + http.avgDurationMs + ' ms' : '');
+        appendComponentRow(
+            roleName,
+            (data.role || 'web') + ' @ ' + (data.host || 'local'),
+            'Healthy',
+            'ok',
+            'v' + (data.version || 'dev') + ' · up ' + formatUptime(data.uptimeSeconds),
+            selfTraffic
+        );
+
+        upstreamEntries.forEach(function (name) {
+            var u = upstreams[name] || {};
+            var label = name.charAt(0).toUpperCase() + name.slice(1) + ' service';
+            var badgeText = u.healthy ? 'Healthy' : (u.status === 'unreachable' ? 'Unreachable' : 'Unhealthy');
+            var details = u.status === 'unreachable'
+                ? 'unreachable · ' + u.latencyMs + ' ms'
+                : 'HTTP ' + u.status + ' · ' + u.latencyMs + ' ms';
+            var trafficStats = upstreamMetrics[u.target];
+            appendComponentRow(
+                label,
+                u.target || u.url || name,
+                badgeText,
+                u.healthy ? 'ok' : 'bad',
+                details,
+                formatUpstreamTraffic(trafficStats)
+            );
+        });
+
+        var db = data.database || { type: 'unknown', healthy: false };
+        if (fullSplit && db.type === 'memory') {
+            appendComponentRow(
+                'Local store',
+                'memory (delegated)',
+                db.healthy ? 'Healthy' : 'Unhealthy',
+                db.healthy ? 'ok' : 'bad',
+                'Persistence owned by backend services',
+                '—'
+            );
+        } else {
+            appendComponentRow(
+                'Database',
+                db.type || 'unknown',
+                db.healthy ? 'Healthy' : 'Unhealthy',
+                db.healthy ? 'ok' : 'bad',
+                fullSplit ? 'Local fallback store' : 'Primary persistence adapter',
+                gameplay.dbOperations + ' ops'
+            );
+        }
+
+        // Latest metrics cards
+        var metricsGrid = document.getElementById('status-metrics-grid');
+        metricsGrid.textContent = '';
+
+        function appendMetricCard(title, value, sub) {
+            var card = document.createElement('div');
+            card.className = 'status-metric-card';
+            var titleEl = document.createElement('div');
+            titleEl.className = 'status-metric-title';
+            titleEl.textContent = title;
+            var valueEl = document.createElement('div');
+            valueEl.className = 'status-metric-value';
+            valueEl.textContent = value;
+            var subEl = document.createElement('div');
+            subEl.className = 'status-metric-sub';
+            subEl.textContent = sub;
+            card.appendChild(titleEl);
+            card.appendChild(valueEl);
+            card.appendChild(subEl);
+            metricsGrid.appendChild(card);
+        }
+
+        var httpParts = [http.status2xx + ' 2xx'];
+        if (http.status3xx) httpParts.push(http.status3xx + ' 3xx');
+        httpParts.push(http.status4xx + ' 4xx', http.status5xx + ' 5xx');
+        if (http.avgDurationMs !== null) httpParts.push('avg ' + http.avgDurationMs + ' ms');
+        appendMetricCard(
+            'App HTTP Requests',
+            String(http.total),
+            httpParts.join(' · ')
+        );
+        appendMetricCard(
+            'Score API Traffic',
+            String(gameplay.scoreReads + gameplay.scoreWrites),
+            gameplay.scoreReads + ' reads · ' + gameplay.scoreWrites + ' writes'
+        );
+        appendMetricCard(
+            'User & Stats Traffic',
+            String(gameplay.userSessions + gameplay.userStatReads + gameplay.userStatWrites),
+            gameplay.userSessions + ' sessions · ' + gameplay.userStatReads + ' reads · ' + gameplay.userStatWrites + ' updates'
+        );
+
+        if (upstreamEntries.length > 0) {
+            var upTotal = 0;
+            var up403 = 0;
+            var up5xx = 0;
+            var upErr = 0;
+            Object.keys(upstreamMetrics).forEach(function (target) {
+                var s = upstreamMetrics[target];
+                upTotal += s.requests || 0;
+                up403 += s.status403 || 0;
+                up5xx += s.status5xx || 0;
+                upErr += s.errors || 0;
+            });
+            appendMetricCard(
+                'Upstream Calls',
+                String(upTotal),
+                up403 + ' blocked (403) · ' + up5xx + ' 5xx · ' + upErr + ' net err'
+            );
+        } else {
+            appendMetricCard(
+                'Database Ops',
+                String(gameplay.dbOperations),
+                'Adapter: ' + (db.type || 'unknown')
+            );
+        }
+
+        // Demo & fault injection section
+        var demo = data.demo || {};
+        var faults = demo.faults || { total: 0, statusFaults: 0, delayFaults: 0, lastFaultAt: null, recent: [] };
+        var bounds = demo.faultBounds || {
+            delayMs: { min: 0, max: 10000 },
+            status: { min: 500, max: 599 },
+            roles: ['web', 'score', 'user'],
+            operations: ['scoreRead', 'scoreWrite', 'userRead', 'userWrite', 'pageView']
+        };
+
+        setBadge($('#status-demo-enabled'), demo.enabled ? 'ENABLED' : 'DISABLED', demo.enabled ? 'warn' : 'muted');
+        $('#status-demo-probes').text(
+            'File probe: ' + (demo.fileProbeEnabled ? 'on' : 'off')
+            + ' · Exec probe: ' + (demo.execProbeEnabled ? 'on' : 'off')
+        );
+
+        var isRecentFault = false;
+        if (faults.lastFaultAt) {
+            var lastTs = new Date(faults.lastFaultAt).getTime();
+            isRecentFault = !isNaN(lastTs) && (Date.now() - lastTs) <= 60000;
+        }
+        $('#status-fault-active-badge').toggle(isRecentFault);
+
+        $('#status-fault-summary').text(
+            'Injected faults observed: ' + faults.total
+            + ' (' + faults.statusFaults + ' HTTP 5xx, ' + faults.delayFaults + ' delay)'
+            + (faults.lastFaultAt ? ' · Last fault: ' + formatShortTime(faults.lastFaultAt) : '')
+        );
+        $('#status-fault-bounds').text(
+            'Fault headers: optional x-demo-fault-delay-ms is bounded from '
+            + bounds.delayMs.min + ' to ' + bounds.delayMs.max.toLocaleString() + ' ms; '
+            + 'x-demo-fault-status accepts values from '
+            + bounds.status.min + ' to ' + bounds.status.max + '. '
+            + 'Roles: ' + bounds.roles.join(', ')
+            + ' · Operations: ' + bounds.operations.join(', ') + '.'
+        );
+
+        var recent = Array.isArray(faults.recent) ? faults.recent : [];
+        var faultsBody = document.getElementById('status-faults-body');
+        faultsBody.textContent = '';
+        if (recent.length > 0) {
+            recent.forEach(function (ev) {
+                var tr = document.createElement('tr');
+                tr.appendChild(makeTextCell(formatShortTime(ev.at)));
+                tr.appendChild(makeTextCell(ev.role || '—'));
+                tr.appendChild(makeTextCell(ev.operation || '—'));
+                tr.appendChild(makeTextCell(ev.delayMs > 0 ? ev.delayMs + ' ms' : '0 ms'));
+                var statusTd = document.createElement('td');
+                if (ev.status) {
+                    statusTd.appendChild(makeBadgeNode('HTTP ' + ev.status, 'bad'));
+                } else {
+                    statusTd.appendChild(makeBadgeNode('Delay only', 'warn'));
+                }
+                tr.appendChild(statusTd);
+                faultsBody.appendChild(tr);
+            });
+            $('#status-faults-empty').hide();
+            $('#status-faults-table-wrap').show();
+        } else {
+            $('#status-faults-table-wrap').hide();
+            $('#status-faults-empty').show();
+        }
+
+        $('#status-error').hide().text('');
+        $('#status-updated').text('Updated ' + new Date().toLocaleTimeString());
+    }
+
+    function fetchComponentsStatus() {
+        if (statusFetchInFlight) return;
+        statusFetchInFlight = true;
+        $('#status-updated').text('Refreshing…');
+
+        fetch('readyz/details', { cache: 'no-store' })
+            .then(function (res) {
+                return res.json().catch(function () {
+                    throw new Error('HTTP ' + res.status + ' (invalid JSON)');
+                });
+            })
+            .then(function (data) {
+                renderComponentsStatus(data);
+            })
+            .catch(function (err) {
+                $('#status-error')
+                    .text('Could not load /readyz/details: ' + (err && err.message ? err.message : 'request failed'))
+                    .show();
+                $('#status-updated').text('Last attempt failed at ' + new Date().toLocaleTimeString());
+            })
+            .finally(function () {
+                statusFetchInFlight = false;
+            });
+    }
+
     // Populate the Settings form with current values when the panel is shown.
     function renderSettingsForm() {
         var server = game.serverMaxLevel;
         var override = readUserMaxLevelOverride();
         $('#server-max-level').text(server === 'unlimited' ? 'unlimited' : server);
+        $('#server-max-level-option').text(
+            server === 'unlimited' ? 'unlimited' : (server + (server === 1 ? ' level' : ' levels'))
+        );
 
         // Lock only gameplay config controls when the server forbids client overrides.
         // Cosmetic options like eBee mode remain local-only and editable.
@@ -390,13 +806,19 @@ function geronimo() {
         }
         $('input[name="maxLevelMode"][value="' + mode + '"]').prop('checked', true);
         $('#maxLevelCustom').val(custom);
+        $('#ghostDifficulty').val(game.ghostDifficulty);
+        $('#ghostsReleaseAll').prop('checked', game.ghostsReleaseAll);
         $('#ebeeMode').prop('checked', game.ebeeMode);
         $('#server-config-json').text(JSON.stringify({
             maxLevel: game.serverMaxLevel,
             allowClientOverride: game.allowClientOverride,
+            ghostsReleaseAll: game.serverGhostsReleaseAll,
+            ghostDifficulty: game.serverGhostDifficulty,
             ebeeMode: game.serverEbeeMode,
             allowEbeeModeOverride: game.allowEbeeModeOverride,
             effectiveMaxLevel: game.maxLevel,
+            effectiveGhostsReleaseAll: game.ghostsReleaseAll,
+            effectiveGhostDifficulty: game.ghostDifficulty,
             effectiveEbeeMode: game.ebeeMode,
             appRole: game.appRole,
             appVersion: game.appVersion,
@@ -624,6 +1046,10 @@ function geronimo() {
         this.maxLevel = FINAL_LEVEL;
         this.serverMaxLevel = FINAL_LEVEL;
         this.allowClientOverride = true;
+        this.serverGhostsReleaseAll = false;
+        this.ghostsReleaseAll = false;
+        this.serverGhostDifficulty = 'classic';
+        this.ghostDifficulty = 'classic';
         this.serverEbeeMode = false;
         this.allowEbeeModeOverride = true;
         this.ebeeMode = false;
@@ -663,17 +1089,46 @@ function geronimo() {
         };
 
         this.ghostFrightened = false;
+        this.ghostFrightenedFrames = 240;
         this.ghostFrightenedTimer = 240;
         this.ghostMode = 0;            // 0 = Scatter, 1 = Chase
+        this.ghostScatterFrames = 200;
+        this.ghostChaseFrames = 650;
+        this.ghostModeSwitchMinLevel = 2;
         this.ghostModeTimer = 200;    // decrements each animationLoop execution
-        this.ghostSpeedNormal = (this.level > 4 ? 3 : 2);    // global default for ghost speed
-        this.ghostSpeedDazzled = 2; // global default for ghost speed when dazzled
+        this.ghostSpeedNormal = 2;    // global default for ghost speed
+        this.ghostSpeedDazzled = 2;   // global default for ghost speed when dazzled
+
+        this.applyGhostSettings = function() {
+            var settings = PacmanMovement.getGhostSettings(this.ghostDifficulty, this.level);
+            this.ghostDifficulty = settings.difficulty;
+            this.ghostSpeedNormal = settings.speed;
+            this.ghostScatterFrames = settings.scatterFrames;
+            this.ghostChaseFrames = settings.chaseFrames;
+            this.ghostFrightenedFrames = settings.frightenedFrames;
+            this.ghostModeSwitchMinLevel = settings.modeSwitchMinLevel;
+
+            if (!this.ghostFrightened) {
+                this.ghostFrightenedTimer = this.ghostFrightenedFrames;
+            }
+            var modeFrames = this.ghostMode === 0 ? this.ghostScatterFrames : this.ghostChaseFrames;
+            if (!this.running || this.ghostModeTimer > modeFrames) {
+                this.ghostModeTimer = modeFrames;
+            }
+
+            var ghosts = [blinky, pinky, inky, clyde];
+            for (var i = 0; i < ghosts.length; i++) {
+                if (ghosts[i] && !ghosts[i].dazzled && typeof ghosts[i].changeSpeed === 'function') {
+                    ghosts[i].changeSpeed(this.ghostSpeedNormal);
+                }
+            }
+        };
 
         /* Game Functions */
         this.startGhostFrightened = function() {
             console.log("ghost frigthened");
             this.ghostFrightened = true;
-            this.ghostFrightenedTimer = 240;
+            this.ghostFrightenedTimer = this.ghostFrightenedFrames;
             inky.dazzle();
             pinky.dazzle();
             blinky.dazzle();
@@ -696,7 +1151,7 @@ function geronimo() {
                 this.ghostFrightenedTimer--;
                 if (this.ghostFrightenedTimer === 0) {
                     this.endGhostFrightened();
-                    this.ghostFrigthenedTimer = 240;
+                    this.ghostFrightenedTimer = this.ghostFrightenedFrames;
                     /*inky.reverseDirection();
                     pinky.reverseDirection();
                     clyde.reverseDirection();
@@ -705,9 +1160,9 @@ function geronimo() {
             }
             // always decrement ghostMode timer
             this.ghostModeTimer--;
-            if (this.ghostModeTimer === 0 && game.level > 1) {
+            if (this.ghostModeTimer <= 0 && game.level >= this.ghostModeSwitchMinLevel) {
                 this.ghostMode ^= 1;
-                this.ghostModeTimer = 200 + this.ghostMode * 450;
+                this.ghostModeTimer = this.ghostMode === 0 ? this.ghostScatterFrames : this.ghostChaseFrames;
                 console.log("ghostMode=" + this.ghostMode);
 
                 game.buildWalls();
@@ -806,6 +1261,9 @@ function geronimo() {
         };
 
         this.showContent = function (id) {
+            if (id !== 'status-content') {
+                stopStatusRefresh();
+            }
             $('.content').hide();
             $('#'+id).show();
         };
@@ -980,10 +1438,12 @@ function geronimo() {
 
             game.drawHearts(pacman.lives);
 
+            this.applyGhostSettings();
+
             this.ghostFrightened = false;
-            this.ghostFrightenedTimer = 240;
+            this.ghostFrightenedTimer = this.ghostFrightenedFrames;
             this.ghostMode = 0;            // 0 = Scatter, 1 = Chase
-            this.ghostModeTimer = 200;    // decrements each animationLoop execution
+            this.ghostModeTimer = this.ghostScatterFrames;    // decrements each animationLoop execution
 
             // initalize Ghosts, avoid memory flooding
             if (pinky === null || pinky === undefined) {
@@ -1277,17 +1737,9 @@ function geronimo() {
 
             // leave Ghost House
             if (this.ghostHouse == true) {
-
-                // Clyde does not start chasing before 2/3 of all pills are eaten and if level is < 4
-                if (this.name == "clyde") {
-                    if ((game.level < 4) || ((game.pillCount > 104/3))) this.stop = true;
-                    else this.stop = false;
-                }
-                // Inky starts after 30 pills and only from the third level on
-                if (this.name == "inky") {
-                    if ((game.level < 3) || ((game.pillCount > 104-30))) this.stop = true;
-                    else this.stop = false;
-                }
+                this.stop = !PacmanMovement.ghostMayLeaveHouse(
+                    this.name, game.level, game.pillCount, game.ghostsReleaseAll
+                );
 
                 if ((this.getGridPosY() == 5) && this.inGrid()) {
                     if ((this.getGridPosX() == 7)) this.setDirection(right);
@@ -1603,7 +2055,7 @@ function geronimo() {
         }
         this.enableBeastMode = function() {
             this.beastMode = true;
-            this.beastModeTimer = 240;
+            this.beastModeTimer = game.ghostFrightenedFrames;
             //console.log("Beast Mode activated!");
             inky.dazzle();
             pinky.dazzle();
@@ -1773,6 +2225,7 @@ function checkAppCache() {
         // Apply any saved user override immediately, then refresh from server.
         applyEbeeMode();
         applyMaxLevel();
+        applyGhostConfig();
         fetchServerConfig();
 
         if (window.applicationCache != null) checkAppCache();
@@ -1910,6 +2363,8 @@ function checkAppCache() {
         });
         $(document).on('click','.button#settings-save',function(event) {
             var ebeeEnabled = $('#ebeeMode').is(':checked');
+            var ghostsReleaseAll = $('#ghostsReleaseAll').is(':checked');
+            var ghostDifficulty = $('#ghostDifficulty').val();
             var mode = $('input[name="maxLevelMode"]:checked').val();
             var value;
             if (mode === 'server') {
@@ -1931,6 +2386,8 @@ function checkAppCache() {
             var payload = {};
             if (game.allowClientOverride) {
                 payload.maxLevel = (value === null) ? game.serverMaxLevel : value;
+                payload.ghostsReleaseAll = ghostsReleaseAll;
+                payload.ghostDifficulty = ghostDifficulty;
             }
             if (game.allowEbeeModeOverride) {
                 payload.ebeeMode = ebeeEnabled;
@@ -1948,14 +2405,23 @@ function checkAppCache() {
                 success: function () {
                     if (game.allowClientOverride) {
                         writeUserMaxLevelOverride(value);
+                        writeGhostsReleaseAllOverride(ghostsReleaseAll);
+                        writeGhostDifficultyOverride(ghostDifficulty);
                         applyMaxLevel();
+                        applyGhostConfig();
                     }
                     if (game.allowEbeeModeOverride) {
                         writeEbeeMode(ebeeEnabled);
                         applyEbeeMode();
                     }
+                    renderSettingsForm();
                     var effective = (game.maxLevel === 'unlimited') ? 'unlimited' : game.maxLevel;
-                    $('#settings-status').text('Saved. Max level is now ' + effective + '. eBee mode is ' + (game.ebeeMode ? 'on' : 'off') + '.');
+                    $('#settings-status').text(
+                        'Saved. Max level: ' + effective
+                        + ', ghosts: ' + game.ghostDifficulty
+                        + ' (release all: ' + (game.ghostsReleaseAll ? 'on' : 'off') + ')'
+                        + ', eBee mode: ' + (game.ebeeMode ? 'on' : 'off') + '.'
+                    );
                 },
                 error: function (xhr) {
                     var msg = 'Server rejected the change.';
@@ -1973,14 +2439,33 @@ function checkAppCache() {
         });
         $(document).on('click','.button#settings-reset',function(event) {
             writeUserMaxLevelOverride(null);
-            writeEbeeMode(false);
+            writeGhostsReleaseAllOverride(null);
+            writeGhostDifficultyOverride(null);
+            writeEbeeMode(null);
             applyEbeeMode();
             applyMaxLevel();
+            applyGhostConfig();
             renderSettingsForm();
             $('#settings-status').text('Reset to server default.');
         });
         $(document).on('click','.button#info',function(event) {
+            renderInfoPage();
             game.showContent('info-content');
+        });
+        $(document).on('click','.button#components-status',function(event) {
+            game.showContent('status-content');
+            fetchComponentsStatus();
+            syncStatusAutoRefresh();
+        });
+        $(document).on('click','.button#status-back',function(event) {
+            renderInfoPage();
+            game.showContent('info-content');
+        });
+        $(document).on('click','.button#status-refresh',function(event) {
+            fetchComponentsStatus();
+        });
+        $(document).on('change','#status-auto-refresh',function(event) {
+            syncStatusAutoRefresh();
         });
         // back button
         $(document).on('click','.button#back',function(event) {

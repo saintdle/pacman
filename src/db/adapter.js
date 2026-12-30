@@ -15,7 +15,8 @@
  *   connect()                          -> Promise<void>
  *   disconnect()                       -> Promise<void>
  *   healthcheck()                      -> Promise<boolean>
- *   listTopScores(limit)               -> Promise<HighscoreRecord[]>  (desc by score)
+ *   listTopScores(limit, options)      -> Promise<HighscoreRecord[]>  (desc by score)
+ *   countScores(options)               -> Promise<number>
  *   insertScore(record)                -> Promise<void>
  *   createUser()                       -> Promise<{ id: string }>
  *   updateUserStats(id, patch)         -> Promise<void>
@@ -33,6 +34,9 @@ export class DatabaseAdapter {
   }
   async listTopScores(_limit, _options) {
     throw new Error('listTopScores() not implemented');
+  }
+  async countScores(_options) {
+    throw new Error('countScores() not implemented');
   }
   async insertScore(_record) {
     throw new Error('insertScore() not implemented');

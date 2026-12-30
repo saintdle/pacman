@@ -4,9 +4,12 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   canMoveTo,
+  getGhostSettings,
   getMapContent,
+  ghostMayLeaveHouse,
   wrapCoord,
   wrapPosition,
+  GHOST_DIFFICULTIES,
   GRID_WIDTH,
   GRID_HEIGHT,
 } from '../src/client/movement.js';
@@ -120,4 +123,45 @@ test('canMoveTo respects walls at wrap destination', () => {
   const map = makeMap({ walls: [[5, GRID_HEIGHT - 1]] });
   // Moving up from y=0 column 5 should wrap to y=12 col 5, which is now a wall.
   assert.equal(canMoveTo(map, { x: 5, y: 0 }, UP), false);
+});
+
+test('getGhostSettings returns tile-aligned speeds and timings for classic, hard, and insane', () => {
+  assert.deepEqual(getGhostSettings('classic', 1), {
+    difficulty: 'classic',
+    speed: 2,
+    scatterFrames: 200,
+    chaseFrames: 650,
+    frightenedFrames: 240,
+    modeSwitchMinLevel: 2,
+  });
+  assert.equal(getGhostSettings('hard', 4).speed, 2);
+  assert.equal(getGhostSettings('hard', 5).speed, 3);
+  assert.equal(getGhostSettings('hard', 1).modeSwitchMinLevel, 1);
+  assert.equal(getGhostSettings('insane', 2).speed, 3);
+  assert.equal(getGhostSettings('insane', 3).speed, 5);
+  assert.equal(getGhostSettings('INSANE', 1).frightenedFrames, 120);
+  assert.equal(getGhostSettings('unknown', 1).difficulty, 'classic');
+
+  for (const name of Object.keys(GHOST_DIFFICULTIES)) {
+    for (let level = 1; level <= 10; level += 1) {
+      const { speed } = getGhostSettings(name, level);
+      assert.equal(30 % speed, 0, `${name} level ${level} speed ${speed} must divide 30px tile`);
+    }
+  }
+});
+
+test('ghostMayLeaveHouse preserves classic thresholds and honors releaseAll override', () => {
+  for (const name of ['blinky', 'pinky']) {
+    assert.equal(ghostMayLeaveHouse(name, 1, 104, false), true);
+  }
+  assert.equal(ghostMayLeaveHouse('inky', 1, 104, false), false);
+  assert.equal(ghostMayLeaveHouse('inky', 3, 75, false), false);
+  assert.equal(ghostMayLeaveHouse('inky', 3, 74, false), true);
+  assert.equal(ghostMayLeaveHouse('clyde', 3, 0, false), false);
+  assert.equal(ghostMayLeaveHouse('clyde', 4, 35, false), false);
+  assert.equal(ghostMayLeaveHouse('clyde', 4, 34, false), true);
+
+  for (const name of ['blinky', 'pinky', 'inky', 'clyde']) {
+    assert.equal(ghostMayLeaveHouse(name, 1, 104, true), true);
+  }
 });

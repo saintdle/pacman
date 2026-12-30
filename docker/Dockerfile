@@ -8,15 +8,14 @@ RUN npm ci --omit=dev
 
 COPY proto ./proto
 COPY src ./src
-COPY tools ./tools
-COPY views ./views
+COPY tools/healthcheck.js tools/demo-exec-probe.js tools/simulate-users.js ./tools/
+COPY tools/simulator ./tools/simulator
 COPY public ./public
 COPY demo-fixtures ./demo-fixtures
 
 # OpenShift may assign any UID. The app runs read-only and every runtime file
 # must be readable without relying on a particular group membership.
-RUN chmod -R a+rX /app \
-  && rm -f /app/tools/check-container-image-contract.js /app/tools/smoke-container-images.js
+RUN chmod -R a+rX /app
 
 FROM gcr.io/distroless/nodejs22-debian13:nonroot AS runtime
 ARG APP_VERSION=dev
