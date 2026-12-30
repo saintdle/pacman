@@ -27,6 +27,13 @@ test('every existing Helm setup action remains pinned to the reviewed v5 commit'
   assert.deepEqual(helmSetupReferences, Array(3).fill('uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5'));
 });
 
+test('chart-artifact-source workflow skips pull_request and non-main workflow_run events', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/chart-artifact-source.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(workflow, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'main'/);
+});
+
 function candidateApi({
   candidateSha = sourceCommit,
   candidateId = 147,
