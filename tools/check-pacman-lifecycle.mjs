@@ -44,6 +44,16 @@ function resourceUid(kind, namespace, name) {
   return kubectl(['-n', namespace, 'get', kind, name, '-o', 'jsonpath={.metadata.uid}']);
 }
 
+function waitForOwnedPodDeletion(namespace, release, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
+  const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+  while (Date.now() < deadline) {
+    const remaining = kubectl(['-n', namespace, 'get', 'pods', '-l', `app.kubernetes.io/instance=${release}`, '-o', 'name']);
+    if (!remaining) return;
+    Atomics.wait(sleepBuf, 0, 0, 1000);
+  }
+}
+
 function assertWorkloads(namespace, release, roleMode, loadedDigest) {
   const fullname = `${release}-pacman`;
   const deployments = [`${fullname}-${database}`, fullname];
@@ -205,6 +215,8 @@ function runMode(roleMode, loadedDigest) {
 
   // 3. Uninstall (PVC and Secret must be retained; workloads and RBAC removed)
   helm(['uninstall', release, '-n', namespace, '--wait', '--timeout', '2m']);
+  // helm uninstall --wait waits for Deployments, not asynchronous pod termination.
+  waitForOwnedPodDeletion(namespace, release);
   for (const kind of ['deployments', 'services', 'pods', 'configmaps', 'jobs', 'serviceaccounts']) {
     const remaining = kubectl(['-n', namespace, 'get', kind, '-l', `app.kubernetes.io/instance=${release}`, '-o', 'name']);
     if (remaining) throw new Error(`Owned ${kind} remained after uninstall: ${remaining}`);
